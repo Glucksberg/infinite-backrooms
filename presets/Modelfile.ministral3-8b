@@ -1,0 +1,13 @@
+# Ministral 3 8B — preset leve para 12 GB VRAM
+# Modelo: 8B parâmetros, Q4_K_M, suporte a visão
+
+FROM ministral-3:8b
+
+# Contexto reduzido para caber em 12GB VRAM
+PARAMETER num_ctx 4096
+
+# Offload máximo para GPU
+PARAMETER num_gpu 999
+
+# Batch padrão
+PARAMETER num_batch 32

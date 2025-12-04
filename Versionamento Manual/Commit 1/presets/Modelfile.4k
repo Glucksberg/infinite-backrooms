@@ -1,0 +1,24 @@
+# Mistral NeMo 12B — FAST 4k para chat curto
+# Pensado para RTX 3080 Ti 12 GB: máximo de offload + contexto mínimo.
+
+FROM mistral-nemo:12b
+
+# Contexto reduzido (KV-cache pequeno) = mais velocidade/estabilidade
+PARAMETER num_ctx 4096
+
+# Tentar jogar o máximo possível na GPU
+PARAMETER num_gpu 999
+
+# Amarrar respostas curtas por padrão (pode sobrescrever via API/opções)
+PARAMETER num_predict 256
+
+# Sampling enxuto e estável
+PARAMETER temperature 0.6
+PARAMETER top_p 0.9
+PARAMETER top_k 40
+PARAMETER repeat_penalty 1.1
+PARAMETER repeat_last_n 64
+
+# System padrão focado em objetividade (pode remover se não quiser esse viés)
+SYSTEM Você é objetivo e claro. Responda em até 4 frases. Use bullet points quando ajudar a leitura.
+

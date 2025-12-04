@@ -1,0 +1,5 @@
+# Mistral NeMo 12B — preset 12k (use se sobrar VRAM; caso dê OOM, reduza)
+FROM mistral-nemo:12b
+PARAMETER num_ctx 12288
+PARAMETER num_gpu 999
+

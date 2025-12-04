@@ -1,0 +1,18 @@
+{
+  "permissions": {
+    "allow": [
+      "WebFetch(domain:x.com)",
+      "WebSearch",
+      "Bash(powershell.exe -Command \"ollama run ministral3-14b-local ''Ola! Diga-me em uma frase quem voce é.''\")",
+      "Bash(powershell.exe -Command \"nvidia-smi --query-gpu=memory.used,memory.total --format=csv,noheader\")",
+      "Bash(powershell.exe -Command \"ollama run ministral3-8b-local ''Ola! Diga em uma frase quem voce e.''\")",
+      "Bash(powershell.exe -Command \"ollama run ministral3-8b-local ''Diga OK''\")",
+      "Bash(powershell.exe -Command \"ollama list\")",
+      "Bash(powershell.exe -Command \"ollama ps\")",
+      "Bash(powershell.exe -Command \"cd ''C:\\Users\\Markus\\Desktop\\PROJETOS\\mistral-nemo-12b-local''; .\\make.ps1 recreate -Preset ministral3-8b -Name ministral3-8b-local\")",
+      "Bash(powershell.exe -Command:*)"
+    ],
+    "deny": [],
+    "ask": []
+  }
+}

@@ -1,0 +1,5 @@
+# Mistral NeMo 12B — preset 16k (pode estourar VRAM em 12 GB; use com cautela)
+FROM mistral-nemo:12b
+PARAMETER num_ctx 16384
+PARAMETER num_gpu 999
+

@@ -1,0 +1,11 @@
+# Mistral NeMo 12B — preset 8k (seguro para 12 GB VRAM)
+# Observação: comentários em linha separada evitam problemas de parsing.
+
+FROM mistral-nemo:12b
+PARAMETER num_ctx 4096
+# Purpose: lower context length to reduce KV cache VRAM footprint (safer on 12 GB)
+PARAMETER num_gpu 999
+
+# Purpose: reduce peak VRAM during prompt/decoding; smaller batches lower spikes
+PARAMETER num_batch 16
+

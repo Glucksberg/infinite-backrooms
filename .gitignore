@@ -1,0 +1,15 @@
+# Não versionar artefatos de ambiente e scripts temporários
+*.log
+*.tmp
+*.bak
+
+# Evitar acidentalmente versionar modelos pesados (se mudar OLLAMA_MODELS para dentro do projeto)
+models/
+downloads/
+**/*.gguf
+**/*.bin
+**/*.safetensors
+
+# PowerShell artifacts
+*.ps1xml
+

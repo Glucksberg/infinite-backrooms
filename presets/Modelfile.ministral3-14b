@@ -1,0 +1,13 @@
+# Ministral 3 14B — preset para 12 GB VRAM (RTX 3080 Ti)
+# Modelo: 13.9B parâmetros, Q4_K_M, suporte a visão
+
+FROM ministral-3:14b
+
+# Contexto reduzido para caber na VRAM (256K disponível, mas limita para segurança)
+PARAMETER num_ctx 4096
+
+# Offload máximo para GPU
+PARAMETER num_gpu 999
+
+# Batch menor para reduzir picos de VRAM
+PARAMETER num_batch 16
