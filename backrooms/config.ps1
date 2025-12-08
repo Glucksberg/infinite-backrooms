@@ -11,10 +11,15 @@ $script:BackroomsConfig = @{
     TopP           = 0.92       # nucleus sampling
     TopK           = 50         # limita vocabulario por step
     RepeatPenalty  = 1.15       # evita loops repetitivos
-    MaxTokens      = 400        # respostas substanciais
+    MaxTokens      = 800        # tokens suficientes para completar pensamentos
 
-    # Contexto
+    # Contexto (sliding window - nao aumentar para preservar VRAM)
     ContextWindow  = 10         # ultimas N mensagens mantidas
+
+    # Sistema de Memoria (substitui necessidade de aumentar contexto)
+    EnableMemory       = $true      # ativa sistema de resumos
+    SummaryInterval    = 8          # a cada N turnos, gera checkpoint
+    MaxArtifacts       = 5          # quantos artefatos rastrear
 
     # Execucao
     MaxTurns       = $null      # $null = infinito (Ctrl+C para parar)

@@ -1,10 +1,12 @@
 # ============================================================================
 # INFINITE BACKROOMS - Duas IAs conversando entre si
 # ============================================================================
-# Uso: .\backrooms.ps1 [-Seed "mensagem inicial"] [-MaxTurns 10]
+# Uso: .\backrooms.ps1 [-EntityType "philosophical|technical"] [-Seed "msg"] [-MaxTurns 10]
 # ============================================================================
 
 param(
+    [ValidateSet("philosophical", "technical")]
+    [string]$EntityType = "philosophical",
     [string]$Seed,
     [int]$MaxTurns = 0,
     [string]$Model
@@ -16,6 +18,7 @@ $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 # Carregar modulos
 . "$ScriptDir\config.ps1"
 . "$ScriptDir\entities.ps1"
+. "$ScriptDir\memory.ps1"
 
 # Aplicar parametros da linha de comando
 $Config = Get-BackroomsConfig
@@ -23,8 +26,10 @@ if ($Seed)     { $Config.SeedMessage = $Seed }
 if ($MaxTurns -gt 0) { $Config.MaxTurns = $MaxTurns }
 if ($Model)    { $Config.Model = $Model }
 
-$Entity1 = Get-Entity1
-$Entity2 = Get-Entity2
+# Carregar par de entidades selecionado
+$EntityPair = Get-EntityPair -Type $EntityType
+$Entity1 = $EntityPair.Entity1
+$Entity2 = $EntityPair.Entity2
 
 # ============================================================================
 # FUNCOES
@@ -131,14 +136,41 @@ $Message
 function Initialize-LogFile {
     param([string]$LogPath)
 
+    $memoryStatus = if ($Config.EnableMemory) { "Enabled (every $($Config.SummaryInterval) turns)" } else { "Disabled" }
     $header = @"
 # Infinite Backrooms Session
 **Date:** $(Get-Date -Format "yyyy-MM-dd HH:mm:ss")
+**Entity Type:** $($EntityPair.Name) ($($Entity1.Name) & $($Entity2.Name))
 **Model:** $($Config.Model)
 **Temperature:** $($Config.Temperature)
+**MaxTokens:** $($Config.MaxTokens)
+**Memory System:** $memoryStatus
 **Seed:** $($Config.SeedMessage)
 "@
     Set-Content -Path $LogPath -Value $header -Encoding UTF8
+}
+
+function Save-MemoryCheckpoint {
+    param(
+        [string]$LogPath,
+        [string]$Summary,
+        [int]$Turn
+    )
+
+    $state = Get-MemoryState
+    $artifacts = if ($state.Artifacts.Count -gt 0) { $state.Artifacts -join ", " } else { "none" }
+
+    $checkpoint = @"
+
+---
+
+## Memory Checkpoint (Turn $Turn)
+**Summary:** $Summary
+**Tracked Artifacts:** $artifacts
+
+---
+"@
+    Add-Content -Path $LogPath -Value $checkpoint -Encoding UTF8
 }
 
 function Show-Header {
@@ -183,6 +215,10 @@ if (-not (Test-OllamaConnection)) {
     exit 1
 }
 Write-Host "Conectado! Modelo: $($Config.Model)" -ForegroundColor Green
+Write-Host "Entidades: $($EntityPair.Name) ($($Entity1.Name) & $($Entity2.Name))" -ForegroundColor Cyan
+if ($Config.EnableMemory) {
+    Write-Host "Sistema de memoria: ATIVO (checkpoints a cada $($Config.SummaryInterval) turnos)" -ForegroundColor DarkCyan
+}
 
 # Criar diretorio de logs
 if (-not (Test-Path $Config.LogDirectory)) {
@@ -225,11 +261,37 @@ try {
             break
         }
 
+        # --- MEMORY CHECKPOINT (se necessario) ---
+        if ($Config.EnableMemory -and (Test-NeedsSummary -CurrentTurn $turn)) {
+            Write-Host "[Gerando checkpoint de memoria...]" -ForegroundColor DarkYellow
+
+            # Formatar ultimas mensagens para resumo
+            $recentExchange = Format-RecentExchange -History $history -Count 4
+
+            # Gerar resumo usando o modelo
+            $summaryResult = New-MemorySummary -RecentExchange $recentExchange -OllamaCall {
+                param($SystemPrompt, $Messages)
+                Invoke-Ollama -SystemPrompt $SystemPrompt -Messages $Messages
+            }
+
+            if ($summaryResult) {
+                Write-Host "[Checkpoint salvo: turno $turn]" -ForegroundColor DarkGreen
+                Save-MemoryCheckpoint -LogPath $logPath -Summary $summaryResult -Turn $turn
+            }
+        }
+
         # --- ENTITY 1 responde ---
         Write-Host "[$($Entity1.Name) pensando...]" -ForegroundColor DarkGray -NoNewline
 
+        # Obter system prompt aprimorado com memoria
+        $entity1Prompt = if ($Config.EnableMemory) {
+            Get-EnhancedSystemPrompt -BasePrompt $Entity1.SystemPrompt -MaxTokens $Config.MaxTokens
+        } else {
+            $Entity1.SystemPrompt
+        }
+
         $trimmedHistory = Get-TrimmedHistory -History $history
-        $response1 = Invoke-Ollama -SystemPrompt $Entity1.SystemPrompt -Messages $trimmedHistory
+        $response1 = Invoke-Ollama -SystemPrompt $entity1Prompt -Messages $trimmedHistory
 
         Write-Host "`r" -NoNewline  # limpar linha
         Write-EntityMessage -Entity $Entity1 -Message $response1 -Turn $turn
@@ -248,6 +310,13 @@ try {
         # --- ENTITY 2 responde ---
         Write-Host "[$($Entity2.Name) pensando...]" -ForegroundColor DarkGray -NoNewline
 
+        # Obter system prompt aprimorado com memoria
+        $entity2Prompt = if ($Config.EnableMemory) {
+            Get-EnhancedSystemPrompt -BasePrompt $Entity2.SystemPrompt -MaxTokens $Config.MaxTokens
+        } else {
+            $Entity2.SystemPrompt
+        }
+
         # Para Entity2, invertemos as roles no historico
         $historyForEntity2 = $history | ForEach-Object {
             @{
@@ -256,7 +325,7 @@ try {
             }
         }
         $trimmedHistory2 = Get-TrimmedHistory -History $historyForEntity2
-        $response2 = Invoke-Ollama -SystemPrompt $Entity2.SystemPrompt -Messages $trimmedHistory2
+        $response2 = Invoke-Ollama -SystemPrompt $entity2Prompt -Messages $trimmedHistory2
 
         Write-Host "`r" -NoNewline
         Write-EntityMessage -Entity $Entity2 -Message $response2 -Turn $turn
@@ -264,6 +333,11 @@ try {
 
         # Adicionar ao historico (de volta ao ponto de vista de Entity1)
         $history += @{ role = "user"; content = $response2 }
+
+        # Atualizar rastreamento de artefatos
+        if ($Config.EnableMemory) {
+            Update-Memory -Turn $turn -Entity1Response $response1 -Entity2Response $response2
+        }
 
         # Delay
         if ($Config.DelayBetween -gt 0) {
@@ -280,6 +354,10 @@ try {
 } finally {
     # Resumo final
     $duration = (Get-Date) - $startTime
+    $memState = Get-MemoryState
+    $checkpointCount = [math]::Floor($turn / $Config.SummaryInterval)
+    $artifactList = if ($memState.Artifacts.Count -gt 0) { $memState.Artifacts -join ", " } else { "none tracked" }
+
     $summary = @"
 
 ---
@@ -289,14 +367,27 @@ try {
 - **Duration:** $($duration.ToString("hh\:mm\:ss"))
 - **Model:** $($Config.Model)
 - **Temperature:** $($Config.Temperature)
+- **Memory Checkpoints:** $checkpointCount
+- **Artifacts Discovered:** $artifactList
 "@
     Add-Content -Path $logPath -Value $summary -Encoding UTF8
+
+    # Salvar ultimo resumo se existir
+    if ($memState.CurrentSummary) {
+        $finalMemory = @"
+
+### Final Memory State
+$($memState.CurrentSummary)
+"@
+        Add-Content -Path $logPath -Value $finalMemory -Encoding UTF8
+    }
 
     Write-Host ""
     Write-Host "════════════════════════════════════════" -ForegroundColor DarkCyan
     Write-Host "Sessao finalizada" -ForegroundColor Cyan
     Write-Host "  Turnos: $turn" -ForegroundColor Gray
     Write-Host "  Duracao: $($duration.ToString('hh\:mm\:ss'))" -ForegroundColor Gray
+    Write-Host "  Checkpoints: $checkpointCount" -ForegroundColor Gray
     Write-Host "  Log salvo: $logPath" -ForegroundColor Gray
     Write-Host "════════════════════════════════════════" -ForegroundColor DarkCyan
 }
