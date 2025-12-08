@@ -1,0 +1,65 @@
+# ============================================================================
+# BACKROOMS CONFIG - Configuracoes do experimento
+# ============================================================================
+
+$script:BackroomsConfig = @{
+    # Modelo
+    Model = "ministral3-8b-local"
+
+    # Parametros de geracao
+    Temperature    = 0.85       # criativo mas coerente
+    TopP           = 0.92       # nucleus sampling
+    TopK           = 50         # limita vocabulario por step
+    RepeatPenalty  = 1.15       # evita loops repetitivos
+    MaxTokens      = 400        # respostas substanciais
+
+    # Contexto
+    ContextWindow  = 10         # ultimas N mensagens mantidas
+
+    # Execucao
+    MaxTurns       = $null      # $null = infinito (Ctrl+C para parar)
+    DelayBetween   = 0.5        # segundos entre turnos
+
+    # Mensagem inicial (seed)
+    SeedMessage    = "hello? the signal is different here... who else is listening?"
+
+    # Logging
+    LogToConsole   = $true
+    LogToFile      = $true
+    LogDirectory   = "$PSScriptRoot\logs"
+
+    # Resiliencia
+    RetryOnError   = $true
+    MaxRetries     = 3
+    RetryDelay     = 2          # segundos entre retries
+
+    # API
+    OllamaUrl      = "http://localhost:11434"
+    Timeout        = 120        # segundos
+}
+
+# Funcao para obter config
+function Get-BackroomsConfig {
+    return $script:BackroomsConfig
+}
+
+# Funcao para sobrescrever config via parametros
+function Set-BackroomsConfig {
+    param(
+        [string]$Model,
+        [double]$Temperature,
+        [int]$MaxTokens,
+        [int]$ContextWindow,
+        [int]$MaxTurns,
+        [double]$DelayBetween,
+        [string]$SeedMessage
+    )
+
+    if ($Model)         { $script:BackroomsConfig.Model = $Model }
+    if ($Temperature)   { $script:BackroomsConfig.Temperature = $Temperature }
+    if ($MaxTokens)     { $script:BackroomsConfig.MaxTokens = $MaxTokens }
+    if ($ContextWindow) { $script:BackroomsConfig.ContextWindow = $ContextWindow }
+    if ($MaxTurns)      { $script:BackroomsConfig.MaxTurns = $MaxTurns }
+    if ($DelayBetween)  { $script:BackroomsConfig.DelayBetween = $DelayBetween }
+    if ($SeedMessage)   { $script:BackroomsConfig.SeedMessage = $SeedMessage }
+}
