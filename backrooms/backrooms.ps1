@@ -35,6 +35,30 @@ $Entity2 = $EntityPair.Entity2
 # FUNCOES
 # ============================================================================
 
+# Limite de temperatura da GPU (Celsius)
+$script:GpuTempLimit = 80
+
+function Get-GpuTemperature {
+    try {
+        $output = & nvidia-smi --query-gpu=temperature.gpu --format=csv,noheader 2>$null
+        return [int]$output.Trim()
+    } catch {
+        return -1  # Erro ao ler temperatura
+    }
+}
+
+function Test-GpuOverheat {
+    $temp = Get-GpuTemperature
+    if ($temp -ge $script:GpuTempLimit) {
+        Write-Host ""
+        Write-Host "  [GPU OVERHEAT] Temperatura: ${temp}C (limite: $($script:GpuTempLimit)C)" -ForegroundColor Red
+        Write-Host "  Sessao interrompida para proteger o hardware." -ForegroundColor Yellow
+        Write-Host ""
+        return $true
+    }
+    return $false
+}
+
 function Test-OllamaConnection {
     try {
         $response = Invoke-RestMethod -Uri "$($Config.OllamaUrl)/api/tags" -Method Get -TimeoutSec 5
@@ -564,6 +588,9 @@ try {
             }
         }
 
+        # --- VERIFICAR TEMPERATURA GPU ---
+        if (Test-GpuOverheat) { break }
+
         # --- ENTITY 1 responde ---
         Write-Host "[$($Entity1.Name) pensando...]" -ForegroundColor DarkGray -NoNewline
 
@@ -597,6 +624,9 @@ try {
         }
 
         $turn++
+
+        # --- VERIFICAR TEMPERATURA GPU ---
+        if (Test-GpuOverheat) { break }
 
         # --- ENTITY 2 responde ---
         Write-Host "[$($Entity2.Name) pensando...]" -ForegroundColor DarkGray -NoNewline
