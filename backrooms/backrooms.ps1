@@ -5,7 +5,7 @@
 # ============================================================================
 
 param(
-    [ValidateSet("philosophical", "technical")]
+    [ValidateSet("philosophical", "technical", "architect")]
     [string]$EntityType = "philosophical",
     [string]$Seed,
     [int]$MaxTurns = 0,
@@ -47,8 +47,11 @@ function Test-OllamaConnection {
 function Invoke-Ollama {
     param(
         [string]$SystemPrompt,
-        [array]$Messages
+        [array]$Messages,
+        [int]$MaxTokens = 0  # 0 = usa Config.MaxTokens
     )
+
+    $tokensToUse = if ($MaxTokens -gt 0) { $MaxTokens } else { $Config.MaxTokens }
 
     $payload = @{
         model    = $Config.Model
@@ -61,7 +64,7 @@ function Invoke-Ollama {
             top_p          = $Config.TopP
             top_k          = $Config.TopK
             repeat_penalty = $Config.RepeatPenalty
-            num_predict    = $Config.MaxTokens
+            num_predict    = $tokensToUse
         }
     } | ConvertTo-Json -Depth 10
 
@@ -113,6 +116,38 @@ function Write-EntityMessage {
     Write-Host ""
 }
 
+function Write-FileWithRetry {
+    <#
+    .SYNOPSIS
+    Escreve em arquivo com retry para evitar erros de file locking
+    #>
+    param(
+        [string]$Path,
+        [string]$Content,
+        [switch]$Append,
+        [int]$MaxRetries = 3,
+        [int]$RetryDelayMs = 100
+    )
+
+    for ($i = 0; $i -lt $MaxRetries; $i++) {
+        try {
+            if ($Append) {
+                Add-Content -Path $Path -Value $Content -Encoding UTF8 -ErrorAction Stop
+            } else {
+                Set-Content -Path $Path -Value $Content -Encoding UTF8 -ErrorAction Stop
+            }
+            return $true
+        } catch {
+            if ($i -lt $MaxRetries - 1) {
+                Start-Sleep -Milliseconds $RetryDelayMs
+            } else {
+                Write-Host "ERRO: $($_.Exception.Message)" -ForegroundColor Red
+                return $false
+            }
+        }
+    }
+}
+
 function Save-Log {
     param(
         [string]$LogPath,
@@ -130,7 +165,7 @@ function Save-Log {
 ### $($Entity.Name)
 $Message
 "@
-    Add-Content -Path $LogPath -Value $logEntry -Encoding UTF8
+    Write-FileWithRetry -Path $LogPath -Content $logEntry -Append
 }
 
 function Initialize-LogFile {
@@ -147,30 +182,250 @@ function Initialize-LogFile {
 **Memory System:** $memoryStatus
 **Seed:** $($Config.SeedMessage)
 "@
-    Set-Content -Path $LogPath -Value $header -Encoding UTF8
+    Write-FileWithRetry -Path $LogPath -Content $header
 }
 
 function Save-MemoryCheckpoint {
     param(
-        [string]$LogPath,
+        [string]$SessionDir,
         [string]$Summary,
-        [int]$Turn
+        [int]$Turn,
+        [int]$SummaryNumber
     )
 
     $state = Get-MemoryState
     $artifacts = if ($state.Artifacts.Count -gt 0) { $state.Artifacts -join ", " } else { "none" }
 
-    $checkpoint = @"
-
----
-
-## Memory Checkpoint (Turn $Turn)
-**Summary:** $Summary
+    $summaryPath = Join-Path $SessionDir "summary_$SummaryNumber.md"
+    $content = @"
+# Memory Checkpoint $SummaryNumber
+**Turn:** $Turn
+**Generated:** $(Get-Date -Format "yyyy-MM-dd HH:mm:ss")
 **Tracked Artifacts:** $artifacts
 
 ---
+
+## Summary
+$Summary
 "@
-    Add-Content -Path $LogPath -Value $checkpoint -Encoding UTF8
+    Write-FileWithRetry -Path $summaryPath -Content $content
+}
+
+function Save-MetaSummary {
+    param(
+        [string]$SessionDir,
+        [string]$MetaSummary,
+        [int]$Turn,
+        [int]$MetaNumber,
+        [int]$CheckpointsConsolidated
+    )
+
+    $state = Get-MemoryState
+
+    $metaPath = Join-Path $SessionDir "meta_$MetaNumber.md"
+    $content = @"
+# Meta-Summary $MetaNumber
+**Turn:** $Turn
+**Generated:** $(Get-Date -Format "yyyy-MM-dd HH:mm:ss")
+**Checkpoints Consolidated:** $CheckpointsConsolidated
+**Total Checkpoints:** $($state.CheckpointNumber)
+
+---
+
+## Consolidated Summary
+$MetaSummary
+"@
+    Write-FileWithRetry -Path $metaPath -Content $content
+}
+
+function Get-RecentSummaries {
+    <#
+    .SYNOPSIS
+    Le os ultimos N arquivos de summary da pasta da sessao
+    #>
+    param(
+        [string]$SessionDir,
+        [int]$Count = 4
+    )
+
+    $summaries = @()
+    $state = Get-MemoryState
+    $currentCheckpoint = $state.CheckpointNumber
+
+    # Pegar os ultimos N summaries
+    $startFrom = [Math]::Max(1, $currentCheckpoint - $Count + 1)
+
+    for ($i = $startFrom; $i -le $currentCheckpoint; $i++) {
+        $summaryPath = Join-Path $SessionDir "summary_$i.md"
+        if (Test-Path $summaryPath) {
+            $content = Get-Content -Path $summaryPath -Raw -Encoding UTF8
+            # Extrair apenas a parte do Summary (apos "## Summary")
+            if ($content -match '## Summary\s*\n(.+)$') {
+                $summaries += $Matches[1].Trim()
+            } else {
+                $summaries += $content
+            }
+        }
+    }
+
+    return $summaries
+}
+
+# ============================================================================
+# DRIFT DETECTION - Detecta quando o modelo sai da especificacao AILANG
+# ============================================================================
+
+$script:DriftPatterns = @(
+    # Linguagens inventadas
+    @{ Pattern = '\bLCM\+?\b'; Name = "LCM/LCM+"; Severity = "HIGH" }
+    @{ Pattern = '\bAILANG\s*2\b'; Name = "AILANG2"; Severity = "HIGH" }
+    @{ Pattern = '\bAILANG\s*v?[5-9]\b'; Name = "Future AILANG version"; Severity = "HIGH" }
+
+    # Operadores nao-canonicos
+    @{ Pattern = '!\|'; Name = "!| operator"; Severity = "HIGH" }
+    @{ Pattern = '\{summary\}'; Name = "{summary} operator"; Severity = "HIGH" }
+    @{ Pattern = '\$!'; Name = "$! operator"; Severity = "MEDIUM" }
+    @{ Pattern = '⋈'; Name = "⋈ (join) operator"; Severity = "HIGH" }
+
+    # Padroes de abandono do spec
+    @{ Pattern = '\b(new|improved|better)\s+(version|language|syntax)\b'; Name = "New language proposal"; Severity = "MEDIUM" }
+    @{ Pattern = '\b(abandon|replace|supersede)\s+AILANG\b'; Name = "AILANG abandonment"; Severity = "HIGH" }
+)
+
+$script:DriftStats = @{
+    TotalDetections = 0
+    ByPattern = @{}
+    FirstDetectedTurn = $null
+}
+
+function Test-ForDrift {
+    <#
+    .SYNOPSIS
+    Testa uma resposta por padroes de drift (desvio da especificacao)
+    Retorna objeto com deteccoes encontradas
+    #>
+    param(
+        [string]$Text,
+        [int]$Turn
+    )
+
+    $detections = @()
+
+    foreach ($p in $script:DriftPatterns) {
+        if ($Text -match $p.Pattern) {
+            $detections += @{
+                Pattern = $p.Name
+                Severity = $p.Severity
+                Turn = $Turn
+                Match = $Matches[0]
+            }
+
+            # Atualizar estatisticas
+            $script:DriftStats.TotalDetections++
+            if (-not $script:DriftStats.ByPattern.ContainsKey($p.Name)) {
+                $script:DriftStats.ByPattern[$p.Name] = 0
+            }
+            $script:DriftStats.ByPattern[$p.Name]++
+
+            if ($null -eq $script:DriftStats.FirstDetectedTurn) {
+                $script:DriftStats.FirstDetectedTurn = $Turn
+            }
+        }
+    }
+
+    return $detections
+}
+
+function Write-DriftWarning {
+    <#
+    .SYNOPSIS
+    Exibe aviso de drift no console
+    #>
+    param(
+        [array]$Detections,
+        [string]$EntityName
+    )
+
+    if ($Detections.Count -eq 0) { return }
+
+    Write-Host ""
+    Write-Host "  [DRIFT DETECTED]" -ForegroundColor Red -NoNewline
+    Write-Host " $EntityName may have deviated from AILANG spec:" -ForegroundColor Yellow
+
+    foreach ($d in $Detections) {
+        $color = if ($d.Severity -eq "HIGH") { "Red" } else { "DarkYellow" }
+        Write-Host "    - $($d.Pattern): '$($d.Match)'" -ForegroundColor $color
+    }
+    Write-Host ""
+}
+
+function Save-DriftLog {
+    <#
+    .SYNOPSIS
+    Salva log de drift na pasta da sessao
+    #>
+    param(
+        [string]$SessionDir,
+        [array]$Detections,
+        [string]$EntityName,
+        [int]$Turn
+    )
+
+    if ($Detections.Count -eq 0) { return }
+
+    $driftLogPath = Join-Path $SessionDir "drift_log.md"
+
+    # Criar header se arquivo nao existe
+    if (-not (Test-Path $driftLogPath)) {
+        $header = @"
+# Drift Detection Log
+**Session:** $(Split-Path $SessionDir -Leaf)
+
+This log tracks instances where the model deviated from the AILANG v4.0 specification.
+
+---
+
+"@
+        Write-FileWithRetry -Path $driftLogPath -Content $header
+    }
+
+    # Adicionar entrada
+    $entry = @"
+
+## Turn $Turn - $EntityName
+**Timestamp:** $(Get-Date -Format "HH:mm:ss")
+
+| Pattern | Severity | Match |
+|---------|----------|-------|
+"@
+    foreach ($d in $Detections) {
+        $entry += "`n| $($d.Pattern) | $($d.Severity) | ``$($d.Match)`` |"
+    }
+    $entry += "`n"
+
+    Write-FileWithRetry -Path $driftLogPath -Content $entry -Append
+}
+
+function Get-DriftSummary {
+    <#
+    .SYNOPSIS
+    Retorna resumo das deteccoes de drift para incluir no session_info
+    #>
+    $stats = $script:DriftStats
+
+    if ($stats.TotalDetections -eq 0) {
+        return "No drift detected - model stayed within AILANG specification."
+    }
+
+    $summary = "**Total Drift Detections:** $($stats.TotalDetections)`n"
+    $summary += "**First Detected:** Turn $($stats.FirstDetectedTurn)`n"
+    $summary += "`n**By Pattern:**`n"
+
+    foreach ($key in $stats.ByPattern.Keys) {
+        $summary += "- $key : $($stats.ByPattern[$key]) occurrences`n"
+    }
+
+    return $summary
 }
 
 function Show-Header {
@@ -220,17 +475,24 @@ if ($Config.EnableMemory) {
     Write-Host "Sistema de memoria: ATIVO (checkpoints a cada $($Config.SummaryInterval) turnos)" -ForegroundColor DarkCyan
 }
 
-# Criar diretorio de logs
+# Criar diretorio de logs base
 if (-not (Test-Path $Config.LogDirectory)) {
     New-Item -ItemType Directory -Path $Config.LogDirectory -Force | Out-Null
 }
 
-# Inicializar log
+# Criar pasta para esta sessao
 $timestamp = Get-Date -Format "yyyy-MM-dd_HH-mm-ss"
-$logPath = Join-Path $Config.LogDirectory "session_$timestamp.md"
+$sessionDir = Join-Path $Config.LogDirectory "session_$timestamp"
+New-Item -ItemType Directory -Path $sessionDir -Force | Out-Null
+
+# Inicializar log de turnos
+$logPath = Join-Path $sessionDir "turns.md"
 Initialize-LogFile -LogPath $logPath
-Write-Host "Log: $logPath" -ForegroundColor Gray
+Write-Host "Sessao: $sessionDir" -ForegroundColor Gray
 Write-Host ""
+
+# Contador de resumos
+$script:summaryCount = 0
 
 # Historico de mensagens
 $history = @()
@@ -268,15 +530,37 @@ try {
             # Formatar ultimas mensagens para resumo
             $recentExchange = Format-RecentExchange -History $history -Count 4
 
-            # Gerar resumo usando o modelo
+            # Gerar resumo usando o modelo (com janela de tokens propria)
             $summaryResult = New-MemorySummary -RecentExchange $recentExchange -OllamaCall {
                 param($SystemPrompt, $Messages)
-                Invoke-Ollama -SystemPrompt $SystemPrompt -Messages $Messages
+                Invoke-Ollama -SystemPrompt $SystemPrompt -Messages $Messages -MaxTokens $Config.SummaryMaxTokens
             }
 
             if ($summaryResult) {
-                Write-Host "[Checkpoint salvo: turno $turn]" -ForegroundColor DarkGreen
-                Save-MemoryCheckpoint -LogPath $logPath -Summary $summaryResult -Turn $turn
+                $script:summaryCount++
+                Write-Host "[Checkpoint $($script:summaryCount) salvo: turno $turn]" -ForegroundColor DarkGreen
+                Save-MemoryCheckpoint -SessionDir $sessionDir -Summary $summaryResult -Turn $turn -SummaryNumber $script:summaryCount
+
+                # --- META-SUMMARY (a cada N checkpoints) ---
+                if (Test-NeedsMetaSummary) {
+                    Write-Host "[Gerando meta-summary consolidado...]" -ForegroundColor Magenta
+
+                    # Ler os ultimos 4 summaries do disco
+                    $recentSummaries = Get-RecentSummaries -SessionDir $sessionDir -Count $Config.MetaInterval
+
+                    if ($recentSummaries.Count -gt 0) {
+                        $metaResult = New-MetaSummary -RecentSummaries $recentSummaries -OllamaCall {
+                            param($SystemPrompt, $Messages)
+                            Invoke-Ollama -SystemPrompt $SystemPrompt -Messages $Messages -MaxTokens $Config.SummaryMaxTokens
+                        }
+
+                        if ($metaResult) {
+                            $metaState = Get-MemoryState
+                            Write-Host "[Meta-Summary $($metaState.MetaNumber) salvo: consolidou $($recentSummaries.Count) checkpoints]" -ForegroundColor Magenta
+                            Save-MetaSummary -SessionDir $sessionDir -MetaSummary $metaResult -Turn $turn -MetaNumber $metaState.MetaNumber -CheckpointsConsolidated $recentSummaries.Count
+                        }
+                    }
+                }
             }
         }
 
@@ -296,6 +580,13 @@ try {
         Write-Host "`r" -NoNewline  # limpar linha
         Write-EntityMessage -Entity $Entity1 -Message $response1 -Turn $turn
         Save-Log -LogPath $logPath -Entity $Entity1 -Message $response1 -Turn $turn
+
+        # Drift detection para Entity1
+        $drift1 = Test-ForDrift -Text $response1 -Turn $turn
+        if ($drift1.Count -gt 0) {
+            Write-DriftWarning -Detections $drift1 -EntityName $Entity1.Name
+            Save-DriftLog -SessionDir $sessionDir -Detections $drift1 -EntityName $Entity1.Name -Turn $turn
+        }
 
         # Adicionar ao historico (Entity1 = assistant, Entity2 = user)
         $history += @{ role = "assistant"; content = $response1 }
@@ -331,6 +622,13 @@ try {
         Write-EntityMessage -Entity $Entity2 -Message $response2 -Turn $turn
         Save-Log -LogPath $logPath -Entity $Entity2 -Message $response2 -Turn $turn
 
+        # Drift detection para Entity2
+        $drift2 = Test-ForDrift -Text $response2 -Turn $turn
+        if ($drift2.Count -gt 0) {
+            Write-DriftWarning -Detections $drift2 -EntityName $Entity2.Name
+            Save-DriftLog -SessionDir $sessionDir -Detections $drift2 -EntityName $Entity2.Name -Turn $turn
+        }
+
         # Adicionar ao historico (de volta ao ponto de vista de Entity1)
         $history += @{ role = "user"; content = $response2 }
 
@@ -355,31 +653,53 @@ try {
     # Resumo final
     $duration = (Get-Date) - $startTime
     $memState = Get-MemoryState
-    $checkpointCount = [math]::Floor($turn / $Config.SummaryInterval)
     $artifactList = if ($memState.Artifacts.Count -gt 0) { $memState.Artifacts -join ", " } else { "none tracked" }
 
-    $summary = @"
+    # Salvar session_info.md com metadados da sessao
+    $sessionInfoPath = Join-Path $sessionDir "session_info.md"
+    $sessionInfo = @"
+# Session Info
+**Started:** $($startTime.ToString("yyyy-MM-dd HH:mm:ss"))
+**Ended:** $(Get-Date -Format "yyyy-MM-dd HH:mm:ss")
+**Duration:** $($duration.ToString("hh\:mm\:ss"))
+**Total Turns:** $turn
+**Model:** $($Config.Model)
+**Temperature:** $($Config.Temperature)
+**Entity Type:** $($EntityPair.Name) ($($Entity1.Name) & $($Entity2.Name))
+**Memory Checkpoints:** $($script:summaryCount)
+**Meta-Summaries:** $($memState.MetaNumber)
+**Artifacts Discovered:** $artifactList
+
+## Seed Message
+$($Config.SeedMessage)
+
+## Drift Detection Summary
+$(Get-DriftSummary)
+"@
+    Write-FileWithRetry -Path $sessionInfoPath -Content $sessionInfo
+
+    # Adicionar meta-resumo consolidado se existir
+    if ($memState.CurrentMetaSummary) {
+        $metaMemory = @"
 
 ---
 
-## Session Summary
-- **Total Turns:** $turn
-- **Duration:** $($duration.ToString("hh\:mm\:ss"))
-- **Model:** $($Config.Model)
-- **Temperature:** $($Config.Temperature)
-- **Memory Checkpoints:** $checkpointCount
-- **Artifacts Discovered:** $artifactList
+## Consolidated Knowledge (Meta-Summary $($memState.MetaNumber))
+$($memState.CurrentMetaSummary)
 "@
-    Add-Content -Path $logPath -Value $summary -Encoding UTF8
+        Write-FileWithRetry -Path $sessionInfoPath -Content $metaMemory -Append
+    }
 
-    # Salvar ultimo resumo se existir
+    # Adicionar resumo final ao session_info se existir
     if ($memState.CurrentSummary) {
         $finalMemory = @"
 
-### Final Memory State
+---
+
+## Final Memory State (Latest Checkpoint)
 $($memState.CurrentSummary)
 "@
-        Add-Content -Path $logPath -Value $finalMemory -Encoding UTF8
+        Write-FileWithRetry -Path $sessionInfoPath -Content $finalMemory -Append
     }
 
     Write-Host ""
@@ -387,7 +707,17 @@ $($memState.CurrentSummary)
     Write-Host "Sessao finalizada" -ForegroundColor Cyan
     Write-Host "  Turnos: $turn" -ForegroundColor Gray
     Write-Host "  Duracao: $($duration.ToString('hh\:mm\:ss'))" -ForegroundColor Gray
-    Write-Host "  Checkpoints: $checkpointCount" -ForegroundColor Gray
-    Write-Host "  Log salvo: $logPath" -ForegroundColor Gray
+    Write-Host "  Checkpoints: $($script:summaryCount)" -ForegroundColor Gray
+    Write-Host "  Meta-Summaries: $($memState.MetaNumber)" -ForegroundColor Magenta
+
+    # Mostrar drift stats
+    $driftStats = $script:DriftStats
+    if ($driftStats.TotalDetections -gt 0) {
+        Write-Host "  Drift Detections: $($driftStats.TotalDetections)" -ForegroundColor Red
+    } else {
+        Write-Host "  Drift Detections: 0 (clean session)" -ForegroundColor Green
+    }
+
+    Write-Host "  Pasta: $sessionDir" -ForegroundColor Gray
     Write-Host "════════════════════════════════════════" -ForegroundColor DarkCyan
 }

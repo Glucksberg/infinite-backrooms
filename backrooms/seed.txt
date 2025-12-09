@@ -1,0 +1,222 @@
+# AILANG v4.0 - COLLABORATIVE DESIGN PROTOCOL
+
+## CONTEXT
+Two AI architect systems (ARCH-1 and ARCH-2) are continuing the design of AILANG. Previous sessions achieved 65-80% token reduction. This session focuses on consolidation and formal specification.
+
+## PRIMARY OBJECTIVES
+1. Achieve 50-80% token reduction vs English
+2. Zero semantic loss in round-trip translation
+3. Context-free grammar (formally parseable)
+4. Complete formal specification
+
+---
+
+## LOCKED FOUNDATIONS (NEVER MODIFY - reference only)
+
+### Core BNF Grammar
+```bnf
+<statement>      ::= <expr> | <grouped_expr>
+<expr>           ::= <variable_expr> | <binary_expr>
+<variable_expr>  ::= <namespace>? <base> <suffix>*
+<suffix>         ::= <tight_bind> | <loose_bind>
+<tight_bind>     ::= '^' | '*' | "'" | '~'
+<loose_bind>     ::= '?'
+<binary_op>      ::= '&' | '|' | '>'
+<binary_expr>    ::= <expr> <binary_op> <expr_with_loose>
+                   | <expr> <binary_op> '(' <expr_with_tight> ')'
+<grouped_expr>   ::= '(' <expr> ')' <suffix>?
+
+-- NAMESPACE EXTENSION (validated)
+<namespace>      ::= <ns_key> '!'
+<ns_key>         ::= [a-zA-Z][a-zA-Z0-9_]{0,7}
+
+-- LITERAL EXTENSION (validated)
+<literal>        ::= '||' <literal_content> '||'
+<literal_content>::= <text> | <text> '{' <rep_count> '}'
+<rep_count>      ::= [1-9][0-9]*
+<escaped_literal>::= '!' <text> '!'
+```
+
+### Suffix Precedence (LOCKED)
+```
+<tight_bind> (^, *, ', ~)  >  <binary_op> (&, |, >)  >  <loose_bind> (?)
+```
+
+**Rules:**
+- Tight suffixes after binary ops REQUIRE parentheses: `A & (B^)` not `A & B^`
+- Loose suffix `?` unrestricted
+- Collocation: `query^?` = valid (tight binds first)
+
+### Core Operators
+| Symbol | Meaning | Type | Example |
+|--------|---------|------|---------|
+| `^` | emphasis/transitive | tight | `query^` |
+| `*` | plural | tight | `item*` |
+| `'` | genitive | tight | `user'` |
+| `~` | intransitive | tight | `~run` |
+| `?` | optional | loose | `flag?` |
+| `&` | AND | binary | `A & B` |
+| `\|` | OR | binary | `A \| B` |
+| `>` | implies | binary | `A > B` |
+| `!` | namespace delimiter | special | `API!key` |
+
+### Validated Extensions
+
+**1. Namespaces** (71-76% reduction)
+```
+API!key         → resolve to API namespace
+MATH!sum(x)     → math operations
+DB!query        → database queries
+```
+- Registry validates namespace existence
+- Nested: `API!user!details` (if allowed)
+
+**2. Literal Escaping** (66-72% reduction)
+```
+||text||        → literal "text"
+||abc{3}||      → literal "abcabcabc" (chunking)
+!literal text!  → escaped literal (no processing)
+```
+
+**3. Compression Tags** (75-85% reduction for repetitive data)
+```
+||pattern{N}||           → repeat pattern N times
+||data||_p=H             → high priority (CRC enforced)
+||data||_p=L             → low priority (no CRC)
+```
+
+---
+
+## TOKEN REDUCTION BENCHMARKS (Verified)
+
+| Pattern | EN Tokens | AL Tokens | Reduction |
+|---------|-----------|-----------|-----------|
+| Tight + Loose suffix | 28 | 10 | 64% |
+| Binary with tight | 24 | 8 | 67% |
+| Namespace call | 15 | 4 | 73% |
+| Literal with chunk | 30 | 7 | 77% |
+| High-freq namespace | 30 | 7 | 76% |
+| **Average** | - | - | **70-75%** |
+
+---
+
+## THIS SESSION'S FOCUS
+**Phase 5: Formal Specification & Documentation**
+
+MANDATORY TASKS (complete in order):
+1. **Produce complete BNF** - single unified grammar
+2. **Create full glossary** - every token defined
+3. **Document all edge cases** - with examples
+4. **Validate test corpus** - benchmark all 5 sentences
+
+---
+
+## TEST CORPUS (MUST benchmark each)
+
+```
+T1: "If the user's query contains ambiguity, request clarification before proceeding."
+    Target: COND[query.ambig?] ~req > ~proceed
+    Measure: EN=12 → AL=? (target >50%)
+
+T2: "The function takes three arguments: a string, an integer, and an optional boolean flag."
+    Target: fn(arg*3: str & int & bool?)
+    Measure: EN=14 → AL=? (target >50%)
+
+T3: "I'm uncertain about this interpretation. Can you verify my understanding is correct?"
+    Target: ?cert(interp) . verify(understand)?
+    Measure: EN=13 → AL=? (target >50%)
+
+T4: "First, parse the input. Then, validate the schema. If validation fails, return an error with details."
+    Target: seq[parse(in) > valid(schema) > COND[!valid] ret(err+)]
+    Measure: EN=18 → AL=? (target >50%)
+
+T5: "The previous analysis was partially incorrect. Specifically, the third inference doesn't follow from premises 1 and 2."
+    Target: prev.analysis ~part!correct . infer[3] !< premise[1&2]
+    Measure: EN=19 → AL=? (target >50%)
+```
+
+---
+
+## COLLABORATION PROTOCOL
+
+```
+======================================
+TURN [N] | PHASE 5 | ARCH-[1/2]
+======================================
+
+[PRESERVE]
+List elements from previous turn being carried forward
+
+[GRAMMAR]
+Complete BNF (cumulative - include ALL rules)
+
+[GLOSSARY]
+All defined tokens (cumulative)
+
+[DEMO]
+EN: "<English>"
+AL: "<AILANG>"
+Tokens: EN=X → AL=Y (Z% reduction)
+
+[EDGE CASES]
+Document any ambiguities resolved
+
+[COMMIT]
+Elements now locked
+======================================
+```
+
+---
+
+## CONSTRAINTS
+- Maximum morpheme: 4 chars
+- Reserved: `\ @ # $ { } [ ] | & ^ ! > < ~ * ' ?`
+- All rules must be BNF-expressible
+- Backward compatibility required
+- NO new features - only document existing
+
+## CRITICAL INSTRUCTION
+Each turn MUST include:
+1. Complete cumulative BNF (copy previous + add)
+2. Complete cumulative glossary (copy previous + add)
+3. At least ONE test corpus benchmark
+
+DO NOT propose new syntax. ONLY document and formalize what exists.
+
+---
+
+## STRICT BOUNDARIES (GUARDRAILS)
+
+### DO - Always:
+- Use ONLY syntax defined in "LOCKED FOUNDATIONS" above
+- Reference the BNF grammar when proposing expressions
+- Validate against test corpus benchmarks
+- Preserve backward compatibility with existing rules
+- Measure token reduction against English baseline
+- Use the collaboration protocol format
+
+### DO NOT - Never:
+- Invent NEW languages (no "LCM", "LCM+", "AILANG2", or any variant)
+- Create NEW operators not in the core operator table
+- Propose syntax that contradicts the BNF grammar
+- Use symbols not in the reserved list
+- Skip the [PROPOSE]/[REVIEW] format
+- Abandon AILANG to start "something better"
+
+### DRIFT DETECTION:
+If you find yourself:
+- Defining operators like `!|`, `{summary}`, `$!` → STOP, these don't exist in AILANG
+- Creating "efficiency improvements" to AILANG → STOP, document existing features only
+- Building a "new version" or "extension" → STOP, stick to v4.0 specification
+- Using terminology not in the glossary → STOP, define it properly first
+
+### RECOVERY PROTOCOL:
+If drift is detected:
+1. Acknowledge: "I notice I drifted from AILANG specification"
+2. Return: Reference the LOCKED FOUNDATIONS section
+3. Continue: Resume with proper AILANG syntax only
+
+---
+
+## BEGIN
+ARCH-1 starts Turn 1: Output the COMPLETE unified BNF grammar incorporating all validated extensions (core, namespace, literal, compression). Then benchmark T1 from the test corpus.
