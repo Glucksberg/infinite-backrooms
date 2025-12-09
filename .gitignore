@@ -13,3 +13,5 @@ downloads/
 # PowerShell artifacts
 *.ps1xml
 
+# Backrooms session logs (gerados automaticamente)
+backrooms/logs/

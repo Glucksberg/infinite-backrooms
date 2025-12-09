@@ -19,7 +19,9 @@ $script:BackroomsConfig = @{
     # Sistema de Memoria (substitui necessidade de aumentar contexto)
     EnableMemory       = $true      # ativa sistema de resumos
     SummaryInterval    = 8          # a cada N turnos, gera checkpoint
+    SummaryMaxTokens   = 10000      # tokens para geracao de resumo (janela propria)
     MaxArtifacts       = 5          # quantos artefatos rastrear
+    MetaInterval       = 4          # a cada N checkpoints, gera meta-resumo consolidado
 
     # Execucao
     MaxTurns       = $null      # $null = infinito (Ctrl+C para parar)

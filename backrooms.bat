@@ -21,10 +21,14 @@ echo   [2] TECHNICAL - RESEARCH-1 ^& RESEARCH-2
 echo       Pesquisa tecnica, analise rigorosa, especificacoes
 echo       Ideal para: protocolos, algoritmos, documentacao tecnica
 echo.
+echo   [3] ARCHITECT - ARCH-1 ^& ARCH-2
+echo       Design de linguagens e protocolos de comunicacao
+echo       Ideal para: criar linguagens token-efficient para IAs
+echo.
 echo   [0] Sair
 echo.
 
-set /p "CHOICE=Escolha [1/2/0]: "
+set /p "CHOICE=Escolha [1/2/3/0]: "
 
 if "%CHOICE%"=="0" goto END
 if "%CHOICE%"=="1" (
@@ -35,6 +39,11 @@ if "%CHOICE%"=="1" (
 if "%CHOICE%"=="2" (
     set "ENTITY_TYPE=technical"
     set "ENTITY_DESC=Technical (RESEARCH-1 ^& RESEARCH-2)"
+    goto SEED
+)
+if "%CHOICE%"=="3" (
+    set "ENTITY_TYPE=architect"
+    set "ENTITY_DESC=Architect (ARCH-1 ^& ARCH-2)"
     goto SEED
 )
 echo.
@@ -49,22 +58,71 @@ echo   ╔═══════════════════════�
 echo   ║  Modo: %ENTITY_DESC%
 echo   ╚════════════════════════════════════════════════════════════╝
 echo.
-echo   Digite o prompt inicial para a conversa.
-echo   (Pressione Enter para usar o prompt padrao)
+echo   Como deseja definir o prompt inicial?
 echo.
+echo   [1] Digitar uma linha simples
+echo   [2] Carregar de arquivo (para prompts longos)
+echo   [3] Usar prompt padrao
+echo.
+set /p "SEED_CHOICE=Escolha [1/2/3]: "
 
+if "%SEED_CHOICE%"=="1" goto SEED_LINE
+if "%SEED_CHOICE%"=="2" goto SEED_FILE
+if "%SEED_CHOICE%"=="3" goto SEED_DEFAULT
+goto SEED_DEFAULT
+
+:SEED_LINE
+echo.
 set "SEED="
 set /p "SEED=Prompt: "
+goto RUN_SESSION
 
+:SEED_FILE
+echo.
+echo   Arquivo de prompt: %~dp0backrooms\seed.txt
+echo.
+echo   Coloque seu prompt no arquivo acima e pressione Enter.
+echo   (O arquivo sera criado se nao existir)
+echo.
+if not exist "%~dp0backrooms\seed.txt" (
+    echo TASK: Design "AILang" - a token-efficient language for AI-to-AI communication.> "%~dp0backrooms\seed.txt"
+    echo.>> "%~dp0backrooms\seed.txt"
+    echo REQUIREMENTS:>> "%~dp0backrooms\seed.txt"
+    echo 1. Target: 40-60%% token reduction vs English>> "%~dp0backrooms\seed.txt"
+    echo 2. Reversible translation: AILang ^<-^> English>> "%~dp0backrooms\seed.txt"
+    echo 3. Must handle: concepts, instructions, queries, state, confirmations>> "%~dp0backrooms\seed.txt"
+    echo 4. Formally parseable grammar>> "%~dp0backrooms\seed.txt"
+    echo.>> "%~dp0backrooms\seed.txt"
+    echo BEGIN with proposing the fundamental grammar structure.>> "%~dp0backrooms\seed.txt"
+    echo   Arquivo criado com exemplo. Edite conforme necessario.
+)
+echo   Pressione Enter quando o arquivo estiver pronto...
+pause > nul
+goto RUN_SESSION_FILE
+
+:SEED_DEFAULT
+set "SEED="
+goto RUN_SESSION
+
+:RUN_SESSION
 echo.
 echo   Iniciando sessao...
 echo.
-
 if "%SEED%"=="" (
     powershell -ExecutionPolicy Bypass -File "%~dp0backrooms\backrooms.ps1" -EntityType "%ENTITY_TYPE%"
 ) else (
     powershell -ExecutionPolicy Bypass -File "%~dp0backrooms\backrooms.ps1" -EntityType "%ENTITY_TYPE%" -Seed "%SEED%"
 )
+goto SESSION_END
+
+:RUN_SESSION_FILE
+echo.
+echo   Iniciando sessao com prompt do arquivo...
+echo.
+powershell -ExecutionPolicy Bypass -Command "& '%~dp0backrooms\backrooms.ps1' -EntityType '%ENTITY_TYPE%' -Seed (Get-Content -Path '%~dp0backrooms\seed.txt' -Raw)"
+goto SESSION_END
+
+:SESSION_END
 
 echo.
 pause

@@ -1,13 +1,14 @@
 # ============================================================================
 # BACKROOMS WATCH - Monitor em tempo real para sessoes Infinite Backrooms
 # ============================================================================
-# Uso: .\watch-backrooms.ps1 [-Interval 2] [-SessionFile "path/to/session.md"]
+# Uso: .\watch-backrooms.ps1 [-Interval 2] [-SessionDir "path/to/session_folder"]
 # Pressione Ctrl+C para sair
 # ============================================================================
 
 param(
     [int]$Interval = 2,
-    [string]$SessionFile  # Se nao especificado, detecta o mais recente
+    [string]$SessionDir,   # Pasta da sessao (nova estrutura)
+    [string]$SessionFile   # Compatibilidade com estrutura antiga
 )
 
 $ErrorActionPreference = "SilentlyContinue"
@@ -56,7 +57,7 @@ function Get-OllamaProcess {
     return [pscustomobject]@{ Running = $false; MemoryMB = 0; Count = 0 }
 }
 
-function Get-LatestSessionFile {
+function Get-LogsDirectory {
     # Usar caminho absoluto baseado na localização do script
     $scriptPath = $PSCommandPath
     if (-not $scriptPath) { $scriptPath = $MyInvocation.MyCommand.Path }
@@ -83,37 +84,63 @@ function Get-LatestSessionFile {
         }
     }
 
+    return $logsDir
+}
+
+function Get-LatestSession {
+    $logsDir = Get-LogsDirectory
     if (-not $logsDir -or -not (Test-Path $logsDir -ErrorAction SilentlyContinue)) { return $null }
 
+    # Primeiro: procurar por pastas de sessao (nova estrutura)
+    $folders = @(Get-ChildItem -Path $logsDir -Directory -Filter "session_*" -ErrorAction SilentlyContinue)
+    if ($folders.Count -gt 0) {
+        $latest = $folders | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+        return @{
+            Type = "folder"
+            Path = $latest.FullName
+            TurnsFile = Join-Path $latest.FullName "turns.md"
+        }
+    }
+
+    # Fallback: procurar por arquivos .md (estrutura antiga)
     $files = @(Get-ChildItem -Path $logsDir -Filter "session_*.md" -ErrorAction SilentlyContinue)
     if ($files.Count -gt 0) {
         $latest = $files | Sort-Object LastWriteTime -Descending | Select-Object -First 1
-        return $latest.FullName
+        return @{
+            Type = "file"
+            Path = $latest.FullName
+            TurnsFile = $latest.FullName
+        }
     }
+
     return $null
 }
 
 function Get-SessionStats {
-    param([string]$FilePath)
+    param(
+        [hashtable]$Session  # @{ Type, Path, TurnsFile }
+    )
 
     $empty = [pscustomobject]@{
-        Exists      = $false
-        TurnCount   = 0
-        LastTurn    = $null
-        LastEntity  = $null
-        LastMessage = $null
-        FileSize    = 0
-        LastUpdate  = $null
-        IsActive    = $false
+        Exists       = $false
+        TurnCount    = 0
+        LastTurn     = $null
+        LastEntity   = $null
+        LastMessage  = $null
+        FileSize     = 0
+        LastUpdate   = $null
+        IsActive     = $false
+        SummaryCount = 0
+        SessionType  = "unknown"
     }
 
-    if (-not $FilePath) { return $empty }
-    if (-not (Test-Path $FilePath -ErrorAction SilentlyContinue)) { return $empty }
+    if (-not $Session -or -not $Session.TurnsFile) { return $empty }
+    if (-not (Test-Path $Session.TurnsFile -ErrorAction SilentlyContinue)) { return $empty }
 
-    $file = Get-Item $FilePath -ErrorAction SilentlyContinue
+    $file = Get-Item $Session.TurnsFile -ErrorAction SilentlyContinue
     if (-not $file) { return $empty }
 
-    $content = Get-Content -Path $FilePath -Raw -ErrorAction SilentlyContinue
+    $content = Get-Content -Path $Session.TurnsFile -Raw -ErrorAction SilentlyContinue
     if (-not $content) { return $empty }
 
     # Contar turnos (## Turn N)
@@ -124,8 +151,8 @@ function Get-SessionStats {
         $lastTurnNum = [int]$turnMatches[$turnCount - 1].Groups[1].Value
     }
 
-    # Ultimo entity (### NODE-1 ou ### NODE-2)
-    $entityMatches = [regex]::Matches($content, '### (NODE-\d)')
+    # Ultimo entity (### NODE-1, ### NODE-2, ### RESEARCH-1, ### RESEARCH-2, ### ARCH-1, ### ARCH-2)
+    $entityMatches = [regex]::Matches($content, '### (NODE-\d|RESEARCH-\d|ARCH-\d)')
     $lastEntity = "N/A"
     if ($entityMatches.Count -gt 0) {
         $lastEntity = $entityMatches[$entityMatches.Count - 1].Groups[1].Value
@@ -147,15 +174,24 @@ function Get-SessionStats {
     $elapsed = (Get-Date) - $lastWrite
     $isActive = $elapsed.TotalSeconds -lt 30
 
+    # Contar summaries (se for pasta)
+    $summaryCount = 0
+    if ($Session.Type -eq "folder") {
+        $summaries = @(Get-ChildItem -Path $Session.Path -Filter "summary_*.md" -ErrorAction SilentlyContinue)
+        $summaryCount = $summaries.Count
+    }
+
     return [pscustomobject]@{
-        Exists      = $true
-        TurnCount   = $lastTurnNum
-        LastTurn    = $lastTurnNum
-        LastEntity  = $lastEntity
-        LastMessage = $lastMessage
-        FileSize    = [math]::Round($file.Length / 1KB, 1)
-        LastUpdate  = $lastWrite
-        IsActive    = $isActive
+        Exists       = $true
+        TurnCount    = $lastTurnNum
+        LastTurn     = $lastTurnNum
+        LastEntity   = $lastEntity
+        LastMessage  = $lastMessage
+        FileSize     = [math]::Round($file.Length / 1KB, 1)
+        LastUpdate   = $lastWrite
+        IsActive     = $isActive
+        SummaryCount = $summaryCount
+        SessionType  = $Session.Type
     }
 }
 
@@ -186,8 +222,24 @@ function Format-ElapsedTime {
 # ============================================================================
 
 # Detectar sessao
-if (-not $SessionFile) {
-    $SessionFile = Get-LatestSessionFile
+$currentSession = $null
+if ($SessionDir) {
+    # Nova estrutura: pasta especificada
+    $currentSession = @{
+        Type = "folder"
+        Path = $SessionDir
+        TurnsFile = Join-Path $SessionDir "turns.md"
+    }
+} elseif ($SessionFile) {
+    # Estrutura antiga: arquivo especificado
+    $currentSession = @{
+        Type = "file"
+        Path = $SessionFile
+        TurnsFile = $SessionFile
+    }
+} else {
+    # Auto-detectar
+    $currentSession = Get-LatestSession
 }
 
 $Host.UI.RawUI.WindowTitle = "Backrooms Watch"
@@ -201,15 +253,15 @@ try {
 
 try {
     while ($true) {
-        # Redetectar sessao mais recente a cada 10 updates
-        if ($updateCount % 10 -eq 0 -and -not $PSBoundParameters.ContainsKey('SessionFile')) {
-            $SessionFile = Get-LatestSessionFile
+        # Redetectar sessao mais recente a cada 10 updates (se nao foi especificada)
+        if ($updateCount % 10 -eq 0 -and -not $PSBoundParameters.ContainsKey('SessionDir') -and -not $PSBoundParameters.ContainsKey('SessionFile')) {
+            $currentSession = Get-LatestSession
         }
 
         # Coletar dados
         $gpu = Get-GPU
         $ollama = Get-OllamaProcess
-        $session = Get-SessionStats -FilePath $SessionFile
+        $session = Get-SessionStats -Session $currentSession
         $uptime = (Get-Date) - $startTime
 
         # Cache timeout (chamada lenta)
@@ -242,15 +294,37 @@ try {
         if ($session.Exists) {
             $statusColor = if ($session.IsActive) { "Green" } else { "DarkGray" }
             $statusText = if ($session.IsActive) { "ACTIVE" } else { "IDLE" }
-            Write-Host ("    Status:     [{0}]" -f $statusText) -ForegroundColor $statusColor
+            $structureText = if ($session.SessionType -eq "folder") { "folder" } else { "legacy" }
+            Write-Host ("    Status:     [{0}] ({1})" -f $statusText, $structureText) -ForegroundColor $statusColor
             Write-Host ("    Turns:      {0}" -f $session.TurnCount) -ForegroundColor White
-            Write-Host ("    Last:       {0}" -f $session.LastEntity) -ForegroundColor $(if ($session.LastEntity -eq "NODE-1") { "Cyan" } else { "Magenta" })
+            if ($session.SummaryCount -gt 0) {
+                Write-Host ("    Summaries:  {0}" -f $session.SummaryCount) -ForegroundColor DarkYellow
+            }
+            # Detectar cor baseada no tipo de entity
+            $entityColor = switch -Regex ($session.LastEntity) {
+                "NODE-1" { "Cyan" }
+                "NODE-2" { "Magenta" }
+                "RESEARCH-1" { "Green" }
+                "RESEARCH-2" { "Yellow" }
+                "ARCH-1" { "DarkCyan" }
+                "ARCH-2" { "DarkYellow" }
+                default { "White" }
+            }
+            Write-Host ("    Last:       {0}" -f $session.LastEntity) -ForegroundColor $entityColor
             Write-Host ("    Updated:    {0}" -f (Format-ElapsedTime $session.LastUpdate)) -ForegroundColor Gray
             Write-Host ("    File:       {0} KB" -f $session.FileSize) -ForegroundColor DarkGray
             if ($session.LastMessage) {
                 Write-Host ""
                 Write-Host "    Last message:" -ForegroundColor DarkGray
-                $msgColor = if ($session.LastEntity -eq "NODE-1") { "DarkCyan" } else { "DarkMagenta" }
+                $msgColor = switch -Regex ($session.LastEntity) {
+                    "NODE-1" { "DarkCyan" }
+                    "NODE-2" { "DarkMagenta" }
+                    "RESEARCH-1" { "DarkGreen" }
+                    "RESEARCH-2" { "DarkYellow" }
+                    "ARCH-1" { "Cyan" }
+                    "ARCH-2" { "Yellow" }
+                    default { "Gray" }
+                }
                 Write-Host ("    > {0}" -f $session.LastMessage) -ForegroundColor $msgColor
             }
         } else {
