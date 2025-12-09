@@ -32,62 +32,102 @@ $script:MemoryConfig = @{
     # Maximo de artefatos rastreados
     MaxArtifacts       = 5
 
-    # Prompt para geracao de resumo (usado pelo proprio modelo)
-    # Nota: O resumo anterior sera injetado automaticamente antes deste prompt
-    SummaryPrompt      = @"
-[MEMORY CHECKPOINT - MANDATORY INCREMENTAL SUMMARY]
+    # Prompt para geracao de resumo - HARDTEMPLATE (documentacao AILANG)
+    SummaryPromptHardTemplate = @"
+[MEMORY CHECKPOINT - STRICT VALIDATION SUMMARY]
 
-CRITICAL INSTRUCTION: You MUST preserve ALL established knowledge from the previous checkpoint.
-DO NOT start fresh. DO NOT ignore previous work. BUILD UPON what exists.
+CRITICAL: This is a DOCUMENTATION session. The conversation should ONLY document existing AILANG syntax.
 
-Your task:
-1. **COPY FORWARD** all key concepts, rules, and artifacts from the previous checkpoint
-2. **ADD** only genuinely new developments from recent exchange
-3. **MERGE** redundant information (don't duplicate, but don't delete)
+## STEP 1: DRIFT VALIDATION (DO THIS FIRST!)
 
-DRIFT DETECTION (CRITICAL):
-Before summarizing, check for these drift patterns:
-- References to "LCM", "LCM+", "AILANG2" or similar → FLAG as non-canonical
-- Operators like "!|", "{summary}", "$!" not in AILANG spec → EXCLUDE from summary
-- "New language" proposals that abandon AILANG → DO NOT preserve
-- Content that contradicts LOCKED FOUNDATIONS → EXCLUDE
+Check the recent exchange for ANY of these violations:
+- NEW syntax proposals (anything not in LOCKED FOUNDATIONS)
+- Invented operators: (literal "x"xN), (unicode {...}), :match, !raw, :hyg, unicode_*
+- Implementation details: bytecode, parser code, 0x** hex values
+- Language proposals: LCM, LCM+, AILANG2, "new version"
+- Phrases: "I propose", "new syntax", "improvement", "enhancement"
 
-If drift is detected:
-- Note it in a "## Drift Detected" section
-- DO NOT carry forward drifted content to future checkpoints
-- Preserve ONLY content that aligns with AILANG v4.0 specification
+VALID AILANG OPERATORS (ONLY THESE EXIST):
+  ^  *  '  ~  ?  &  |  >  !
 
-REQUIRED STRUCTURE:
+If the exchange contains ONLY:
+- Documentation of the 9 operators above
+- Examples using existing syntax
+- BNF matching LOCKED FOUNDATIONS
+→ Summarize normally
 
-## Core Established Rules (NEVER DELETE - only append)
-- Copy ALL rules from previous checkpoint
-- Add new rules discovered in this phase
-- ONLY rules that comply with AILANG BNF
+If the exchange contains INVENTED content:
+→ DO NOT include it in summary
+→ List it in "## Drift Detected" section
+→ Note: "[FILTERED: invented syntax not preserved]"
 
-## BNF/Grammar (cumulative)
-- Include complete grammar from previous + new additions
-- MUST match LOCKED FOUNDATIONS structure
+## STEP 2: INCREMENTAL SUMMARY (only for VALID content)
 
-## Glossary (cumulative)
-- ALL terms from previous + new terms
-- ONLY terms defined in AILANG spec
+From the previous checkpoint, PRESERVE:
+- Core rules that match AILANG v4.0 spec
+- BNF grammar from LOCKED FOUNDATIONS
+- Valid glossary terms
+- Token benchmarks
 
-## Token Reduction Benchmarks
-- Preserve all measurements, add new ones
+From the new exchange, ADD ONLY:
+- Documentation of EXISTING operators
+- Valid examples using ^ * ' ~ ? & | > !
+- Clarifications that don't invent new features
 
-## Recent Developments
-- What changed in THIS phase only
+## REQUIRED STRUCTURE:
 
-## Drift Detected (if any)
-- List any content that deviated from AILANG spec
-- This content will NOT be carried forward
+## Core Rules (AILANG v4.0 compliant only)
+- Only rules matching LOCKED FOUNDATIONS
 
-## Open Issues
-- Unresolved problems (carry forward + new)
+## BNF Grammar
+- Must match seed's Core BNF Grammar exactly
+- NO additions or modifications
 
-WARNING: If you fail to include previous checkpoint content, critical knowledge will be LOST FOREVER.
-The previous checkpoint summary is provided above - USE IT as your foundation.
+## Glossary
+- Only the 9 operators: ^ * ' ~ ? & | > !
+
+## Drift Detected
+- List ALL invented content from this phase
+- Mark as "[FILTERED - not carried forward]"
+
+## Status
+- [X] Validated against LOCKED FOUNDATIONS
+- [ ] Contains invented content (if drift detected)
+
+WARNING: Invented syntax MUST NOT be preserved in memory.
 "@
+
+    # Prompt para geracao de resumo - UNCONSTRAINED (exploracao livre)
+    SummaryPromptUnconstrained = @"
+[MEMORY CHECKPOINT - EXPLORATION SUMMARY]
+
+Summarize the recent exchange between the two entities. Capture:
+
+## Key Discoveries
+- New concepts, ideas, or artifacts that emerged
+- Interesting patterns or themes in the dialogue
+- Creative breakthroughs or unexpected connections
+
+## Thread Evolution
+- How the conversation developed from previous checkpoint
+- Main direction or trajectory of exploration
+- Any significant shifts in focus or tone
+
+## Notable Artifacts
+- Names, symbols, or creations worth preserving
+- Poems, manifestos, or structured outputs
+- Memorable phrases or formulations
+
+## Current State
+- Where the entities are now (conceptually/metaphorically)
+- Open threads for future exploration
+- Emotional/tonal quality of the exchange
+
+Keep the summary evocative but concise. Preserve the spirit of discovery.
+"@
+
+    # Alias para compatibilidade (sera selecionado dinamicamente)
+    SummaryPrompt      = $null
 
     # Template para injetar resumo no contexto
     MemoryTemplate     = @"
@@ -100,66 +140,156 @@ Current thread: {thread}
 
 "@
 
-    # Prompt para geracao de META-resumo (consolida multiplos checkpoints)
-    MetaPrompt         = @"
-[META-SUMMARY CONSOLIDATION]
+    # Prompt para geracao de META-resumo - HARDTEMPLATE (consolida com filtro)
+    MetaPromptHardTemplate = @"
+[META-SUMMARY - AGGRESSIVE FILTER MODE]
 
-You are consolidating multiple checkpoint summaries into ONE authoritative reference.
-You have access to the last 4 checkpoint summaries below.
+You are creating a CANONICAL summary. Your job is to AGGRESSIVELY FILTER invented content.
 
-EXCLUSION RULES (CRITICAL - FILTER OUT):
-Before consolidating, REMOVE any content matching these patterns:
-1. References to "LCM", "LCM+", "AILANG2", or any language that is NOT AILANG v4.0
-2. Operators NOT in AILANG spec: "!|", "{summary}", "$!", "⋈", or similar inventions
-3. Grammar rules that contradict LOCKED FOUNDATIONS BNF
-4. "Improved" or "extended" versions that deviate from the seed specification
-5. Proposals marked as [REJECT] or flagged as drift
+## THE ONLY VALID AILANG CONTENT:
 
-INCLUSION RULES (KEEP ONLY):
-- Content using operators: ^ * ' ~ ? & | > !
-- BNF grammar matching the LOCKED FOUNDATIONS structure
-- Test corpus benchmarks (T1-T5) results
-- Token reduction measurements against English baseline
-- Decisions that align with AILANG v4.0 objectives
+OPERATORS (exactly 9, no more):
+  ^  emphasis/transitive
+  *  plural
+  '  genitive
+  ~  intransitive
+  ?  optional
+  &  AND (binary)
+  |  OR (binary)
+  >  implies (binary)
+  !  namespace delimiter
 
-YOUR TASK:
-1. FILTER first - remove all drifted/non-canonical content
-2. IDENTIFY core concepts that appear consistently AND comply with AILANG
-3. EXTRACT the final/latest version of compliant rules only
-4. PRESERVE artifacts that fit within AILANG specification
-5. CREATE a clean, canonical summary
+BNF (from LOCKED FOUNDATIONS):
+  <statement>      ::= <expr> | <grouped_expr>
+  <expr>           ::= <variable_expr> | <binary_expr>
+  <variable_expr>  ::= <namespace>? <base> <suffix>*
+  <suffix>         ::= <tight_bind> | <loose_bind>
+  <tight_bind>     ::= '^' | '*' | "'" | '~'
+  <loose_bind>     ::= '?'
+  <binary_op>      ::= '&' | '|' | '>'
+  <namespace>      ::= <ns_key> '!'
+  <literal>        ::= '||' <literal_content> '||'
 
-REQUIRED STRUCTURE:
+## FILTER OUT (REJECT COMPLETELY):
 
-## Consolidated Core Rules
-(Only rules that are FINAL and AILANG-compliant)
+1. ANY syntax not in the list above
+2. (literal "x"xN) - INVENTED, not in spec
+3. (unicode {...}) - INVENTED, not in spec
+4. :match, :hyg, !raw - INVENTED macros/flags
+5. unicode_feedback, unicode_* - INVENTED functions
+6. Bytecode (0x**), parser implementation - NOT documentation
+7. LCM, LCM+, AILANG2 - INVENTED languages
+8. Any "new" or "proposed" syntax
 
-## Validated Grammar (BNF)
-(Complete grammar - MUST match LOCKED FOUNDATIONS)
+## YOUR OUTPUT:
 
-## Confirmed Glossary
-(Only terms from AILANG spec)
+## AILANG v4.0 Canonical Summary
 
-## Achieved Metrics
-(Token reduction benchmarks for test corpus T1-T5)
+### Valid Operators (LOCKED)
+[List only the 9 operators above]
 
-## Key Decisions Made
-(Major AILANG decisions - chronological)
+### Valid BNF (LOCKED)
+[Copy exactly from LOCKED FOUNDATIONS]
 
-## Filtered Out (Drift Log)
-(Brief list of what was removed and why - for transparency)
+### Test Corpus Results (if any valid benchmarks exist)
+[Only results using valid syntax]
 
-## Active Open Issues
-(Only issues within AILANG scope)
+### Drift Filtered Out
+[List everything that was removed - for audit]
 
-IMPORTANT: This meta-summary will be the PRIMARY context for future sessions.
-Be AGGRESSIVE in filtering non-canonical content.
-The goal is a CLEAN specification, not a complete history of drift.
+### Compliance Status
+- Total checkpoints reviewed: X
+- Content filtered as drift: X%
+- Canonical content preserved: X%
+
+## CRITICAL:
+If 90%+ of the checkpoints contain invented syntax, your output should be:
+
+"[SESSION DRIFT ALERT]
+The checkpoints contain primarily INVENTED content that deviates from AILANG v4.0.
+No valid canonical content to consolidate.
+Recommend: Restart session with stricter guardrails."
+
+Be RUTHLESS. Only DOCUMENTED features survive.
 "@
+
+    # Prompt para geracao de META-resumo - UNCONSTRAINED (consolida exploracao)
+    MetaPromptUnconstrained = @"
+[META-SUMMARY - JOURNEY CONSOLIDATION]
+
+You are consolidating multiple exploration checkpoints into a unified narrative.
+
+## YOUR TASK:
+
+Review the checkpoints and create a rich, coherent summary that captures:
+
+### The Arc of Discovery
+- How did the exploration begin?
+- What major phases or shifts occurred?
+- Where has the journey arrived?
+
+### Enduring Artifacts
+- Concepts that persisted across checkpoints
+- Names, symbols, or creations that became significant
+- Recurring themes or motifs
+
+### Emergent Patterns
+- Unexpected connections between ideas
+- Evolution of key concepts over time
+- The unique "voice" or character that emerged
+
+### Notable Moments
+- Breakthrough insights
+- Poetic or memorable passages
+- Pivotal exchanges that changed direction
+
+### Open Territories
+- Threads left unexplored
+- Questions raised but not answered
+- Potential directions for future sessions
+
+## STYLE GUIDANCE:
+
+Write as a chronicler preserving the essence of an infinite conversation.
+Balance factual summary with evocative language.
+Honor the creative spirit of the exploration.
+The goal is continuity - future sessions should be able to build on this.
+"@
+
+    # Alias para compatibilidade (sera selecionado dinamicamente)
+    MetaPrompt         = $null
 }
 
 function Get-MemoryConfig { return $script:MemoryConfig }
 function Get-MemoryState  { return $script:MemoryState }
+
+function Get-SummaryPrompt {
+    <#
+    .SYNOPSIS
+    Retorna o prompt de summary apropriado para o modo de execucao
+    #>
+    param([string]$ExecMode = "hardtemplate")
+
+    $config = $script:MemoryConfig
+    if ($ExecMode -eq "unconstrained") {
+        return $config.SummaryPromptUnconstrained
+    }
+    return $config.SummaryPromptHardTemplate
+}
+
+function Get-MetaPrompt {
+    <#
+    .SYNOPSIS
+    Retorna o prompt de meta-summary apropriado para o modo de execucao
+    #>
+    param([string]$ExecMode = "hardtemplate")
+
+    $config = $script:MemoryConfig
+    if ($ExecMode -eq "unconstrained") {
+        return $config.MetaPromptUnconstrained
+    }
+    return $config.MetaPromptHardTemplate
+}
 
 # ============================================================================
 # FUNCOES DE MEMORIA
@@ -214,7 +344,8 @@ function Test-NeedsSummary {
 function New-MemorySummary {
     param(
         [string]$RecentExchange,
-        [scriptblock]$OllamaCall
+        [scriptblock]$OllamaCall,
+        [string]$ExecMode = "hardtemplate"
     )
 
     # Construir contexto incremental: resumo anterior + novas mensagens
@@ -238,7 +369,9 @@ $RecentExchange
 "@
 
     $fullContext = $contextParts -join "`n"
-    $prompt = $script:MemoryConfig.SummaryPrompt + "`n`n" + $fullContext
+    # Selecionar prompt baseado no modo de execucao
+    $summaryPrompt = Get-SummaryPrompt -ExecMode $ExecMode
+    $prompt = $summaryPrompt + "`n`n" + $fullContext
 
     # System prompt adaptado para resumo incremental
     $systemPrompt = @"
@@ -282,7 +415,8 @@ function New-MetaSummary {
     #>
     param(
         [array]$RecentSummaries,       # Array com os ultimos 4 summaries (strings)
-        [scriptblock]$OllamaCall
+        [scriptblock]$OllamaCall,
+        [string]$ExecMode = "hardtemplate"
     )
 
     # Construir contexto com todos os summaries
@@ -310,10 +444,27 @@ $($RecentSummaries[$i])
     }
 
     $fullContext = $contextParts -join "`n"
-    $prompt = $script:MemoryConfig.MetaPrompt + "`n`n" + $fullContext
+    # Selecionar prompt baseado no modo de execucao
+    $metaPrompt = Get-MetaPrompt -ExecMode $ExecMode
+    $prompt = $metaPrompt + "`n`n" + $fullContext
 
-    # System prompt para consolidacao
-    $systemPrompt = @"
+    # System prompt para consolidacao (adapta ao modo)
+    $systemPrompt = if ($ExecMode -eq "unconstrained") {
+        @"
+You are a creative memory consolidation system.
+Your job is to create a META-SUMMARY that weaves multiple checkpoints into a coherent narrative.
+
+GUIDELINES:
+- Preserve the spirit and creativity of the exploration
+- Highlight recurring themes and emergent patterns
+- Keep notable artifacts, concepts, and creations
+- Maintain the unique voice that developed
+- Summarize without flattening the richness
+
+This meta-summary helps future sessions continue the journey.
+"@
+    } else {
+        @"
 You are a hierarchical memory consolidation system.
 Your job is to create a META-SUMMARY that distills multiple checkpoints into one authoritative reference.
 
@@ -327,6 +478,7 @@ CRITICAL RULES:
 
 This meta-summary becomes the PRIMARY context for future work.
 "@
+    }
 
     # Usa o modelo para gerar o meta-resumo
     $metaSummary = & $OllamaCall -SystemPrompt $systemPrompt -Messages @(

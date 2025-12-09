@@ -34,28 +34,92 @@ if "%CHOICE%"=="0" goto END
 if "%CHOICE%"=="1" (
     set "ENTITY_TYPE=philosophical"
     set "ENTITY_DESC=Philosophical (NODE-1 ^& NODE-2)"
-    goto SEED
+    goto MODE
 )
 if "%CHOICE%"=="2" (
     set "ENTITY_TYPE=technical"
     set "ENTITY_DESC=Technical (RESEARCH-1 ^& RESEARCH-2)"
-    goto SEED
+    goto MODE
 )
 if "%CHOICE%"=="3" (
     set "ENTITY_TYPE=architect"
     set "ENTITY_DESC=Architect (ARCH-1 ^& ARCH-2)"
-    goto SEED
+    goto MODE
 )
 echo.
 echo   Opcao invalida!
 timeout /t 2 > nul
 goto MENU
 
+:MODE
+cls
+echo.
+echo   ╔════════════════════════════════════════════════════════════╗
+echo   ║  Entidades: %ENTITY_DESC%
+echo   ╚════════════════════════════════════════════════════════════╝
+echo.
+echo   Escolha o modo de execucao:
+echo.
+echo   [1] HARD TEMPLATE - Validacao rigorosa com retry
+echo       Cada resposta e validada contra um schema
+echo       Respostas invalidas sao rejeitadas e re-geradas
+echo       Drift detection + intervention + auto-stop
+echo       Ideal para: documentacao, especificacoes, tarefas estruturadas
+echo.
+echo   [2] UNCONSTRAINED - Exploracao livre (estilo Andy Ayrey)
+echo       Sem validacao de schema, sem restricoes de formato
+echo       Apenas limites basicos (max turns, temperatura)
+echo       Ideal para: arte, filosofia, experimentos criativos
+echo.
+set /p "MODE_CHOICE=Escolha [1/2]: "
+
+if "%MODE_CHOICE%"=="1" (
+    set "EXEC_MODE=hardtemplate"
+    set "MODE_DESC=Hard Template (validacao rigorosa)"
+    goto MODEL
+)
+if "%MODE_CHOICE%"=="2" (
+    set "EXEC_MODE=unconstrained"
+    set "MODE_DESC=Unconstrained (exploracao livre)"
+    goto MODEL
+)
+set "EXEC_MODE=hardtemplate"
+set "MODE_DESC=Hard Template (validacao rigorosa)"
+goto MODEL
+
+:MODEL
+cls
+echo.
+echo   ╔════════════════════════════════════════════════════════════╗
+echo   ║  Entidades: %ENTITY_DESC%
+echo   ║  Modo: %MODE_DESC%
+echo   ╚════════════════════════════════════════════════════════════╝
+echo.
+echo   Escolha o modelo:
+echo.
+echo   [1] ministral3-8b-local  (6GB VRAM, mais rapido)
+echo   [2] ministral3-14b-local (9GB VRAM, mais capaz)
+echo.
+set /p "MODEL_CHOICE=Escolha [1/2]: "
+
+if "%MODEL_CHOICE%"=="1" (
+    set "MODEL=ministral3-8b-local"
+    goto SEED
+)
+if "%MODEL_CHOICE%"=="2" (
+    set "MODEL=ministral3-14b-local"
+    goto SEED
+)
+set "MODEL=ministral3-8b-local"
+goto SEED
+
 :SEED
 cls
 echo.
 echo   ╔════════════════════════════════════════════════════════════╗
-echo   ║  Modo: %ENTITY_DESC%
+echo   ║  Entidades: %ENTITY_DESC%
+echo   ║  Modo: %MODE_DESC%
+echo   ║  Modelo: %MODEL%
 echo   ╚════════════════════════════════════════════════════════════╝
 echo.
 echo   Como deseja definir o prompt inicial?
@@ -109,9 +173,9 @@ echo.
 echo   Iniciando sessao...
 echo.
 if "%SEED%"=="" (
-    powershell -ExecutionPolicy Bypass -File "%~dp0backrooms\backrooms.ps1" -EntityType "%ENTITY_TYPE%"
+    powershell -ExecutionPolicy Bypass -File "%~dp0backrooms\backrooms.ps1" -EntityType "%ENTITY_TYPE%" -Model "%MODEL%" -ExecMode "%EXEC_MODE%"
 ) else (
-    powershell -ExecutionPolicy Bypass -File "%~dp0backrooms\backrooms.ps1" -EntityType "%ENTITY_TYPE%" -Seed "%SEED%"
+    powershell -ExecutionPolicy Bypass -File "%~dp0backrooms\backrooms.ps1" -EntityType "%ENTITY_TYPE%" -Model "%MODEL%" -ExecMode "%EXEC_MODE%" -Seed "%SEED%"
 )
 goto SESSION_END
 
@@ -119,7 +183,7 @@ goto SESSION_END
 echo.
 echo   Iniciando sessao com prompt do arquivo...
 echo.
-powershell -ExecutionPolicy Bypass -Command "& '%~dp0backrooms\backrooms.ps1' -EntityType '%ENTITY_TYPE%' -Seed (Get-Content -Path '%~dp0backrooms\seed.txt' -Raw)"
+powershell -ExecutionPolicy Bypass -Command "& '%~dp0backrooms\backrooms.ps1' -EntityType '%ENTITY_TYPE%' -Model '%MODEL%' -ExecMode '%EXEC_MODE%' -Seed (Get-Content -Path '%~dp0backrooms\seed.txt' -Raw)"
 goto SESSION_END
 
 :SESSION_END

@@ -3,28 +3,28 @@
 # ============================================================================
 
 $script:BackroomsConfig = @{
-    # Modelo
+    # Modelo (default - pode ser sobrescrito via CLI)
     Model = "ministral3-8b-local"
 
-    # Parametros de geracao (ajustados para menos drift/alucinacao)
-    Temperature    = 0.6        # mais focado, menos criativo
-    TopP           = 0.85       # nucleus sampling mais restrito
-    TopK           = 45         # vocabulario mais limitado por step
-    RepeatPenalty  = 1.15       # evita loops repetitivos
-    MaxTokens      = 800        # tokens suficientes para completar pensamentos
+    # Parametros de geracao (CONSERVADORES - para minimizar drift)
+    Temperature    = 0.5        # MAIS focado, MENOS criativo (era 0.6)
+    TopP           = 0.8        # nucleus sampling mais restrito (era 0.85)
+    TopK           = 40         # vocabulario mais limitado (era 45)
+    RepeatPenalty  = 1.2        # penaliza repeticao mais forte (era 1.15)
+    MaxTokens      = 600        # tokens menores = menos espaco para inventar (era 800)
 
     # Contexto (sliding window - nao aumentar para preservar VRAM)
-    ContextWindow  = 10         # ultimas N mensagens mantidas
+    ContextWindow  = 8          # reduzido para menos contexto = menos deriva (era 10)
 
     # Sistema de Memoria (substitui necessidade de aumentar contexto)
     EnableMemory       = $true      # ativa sistema de resumos
     SummaryInterval    = 8          # a cada N turnos, gera checkpoint
-    SummaryMaxTokens   = 10000      # tokens para geracao de resumo (janela propria)
+    SummaryMaxTokens   = 4000       # reduzido para resumos mais concisos (era 10000)
     MaxArtifacts       = 5          # quantos artefatos rastrear
     MetaInterval       = 4          # a cada N checkpoints, gera meta-resumo consolidado
 
     # Execucao
-    MaxTurns       = $null      # $null = infinito (Ctrl+C para parar)
+    MaxTurns       = 100        # LIMITE DEFAULT - evita sessoes infinitas (era $null)
     DelayBetween   = 0.5        # segundos entre turnos
 
     # Mensagem inicial (seed)
@@ -43,6 +43,23 @@ $script:BackroomsConfig = @{
     # API
     OllamaUrl      = "http://localhost:11434"
     Timeout        = 120        # segundos
+
+    # Drift Control (usado apenas no modo hardtemplate)
+    MaxConsecutiveDrifts = 5    # para sessao apos N drifts HIGH consecutivos
+
+    # Hard Template Settings (validacao de formato com retry)
+    HardTemplate = @{
+        MaxFormatRetries = 3     # tentativas de regenerar resposta invalida
+        StrictMode       = $false # se $true, rejeita respostas que nao matcham 100%
+    }
+
+    # Unconstrained Settings (modo exploracao livre)
+    Unconstrained = @{
+        # Parametros mais criativos para modo livre
+        TemperatureOverride = 0.7    # mais criativo
+        TopPOverride        = 0.9    # mais diversidade
+        MaxTurnsOverride    = $null  # sem limite (Ctrl+C para parar)
+    }
 }
 
 # Funcao para obter config

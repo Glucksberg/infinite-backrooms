@@ -7,6 +7,8 @@
 param(
     [ValidateSet("philosophical", "technical", "architect")]
     [string]$EntityType = "philosophical",
+    [ValidateSet("hardtemplate", "unconstrained")]
+    [string]$ExecMode = "hardtemplate",
     [string]$Seed,
     [int]$MaxTurns = 0,
     [string]$Model
@@ -25,6 +27,20 @@ $Config = Get-BackroomsConfig
 if ($Seed)     { $Config.SeedMessage = $Seed }
 if ($MaxTurns -gt 0) { $Config.MaxTurns = $MaxTurns }
 if ($Model)    { $Config.Model = $Model }
+
+# Aplicar overrides baseado no modo de execucao
+if ($ExecMode -eq "unconstrained" -and $Config.Unconstrained) {
+    # Modo livre: parametros mais criativos
+    if ($Config.Unconstrained.TemperatureOverride) {
+        $Config.Temperature = $Config.Unconstrained.TemperatureOverride
+    }
+    if ($Config.Unconstrained.TopPOverride) {
+        $Config.TopP = $Config.Unconstrained.TopPOverride
+    }
+    if ($null -eq $Config.Unconstrained.MaxTurnsOverride) {
+        $Config.MaxTurns = $null  # sem limite
+    }
+}
 
 # Carregar par de entidades selecionado
 $EntityPair = Get-EntityPair -Type $EntityType
@@ -310,23 +326,61 @@ $script:DriftPatterns = @(
     @{ Pattern = '\{summary\}'; Name = "{summary} operator"; Severity = "HIGH" }
     @{ Pattern = '\$!'; Name = "$! operator"; Severity = "MEDIUM" }
     @{ Pattern = '⋈'; Name = "⋈ (join) operator"; Severity = "HIGH" }
+    @{ Pattern = '>[\|>]>'; Name = ">|> or >>> chaining"; Severity = "HIGH" }
+    @{ Pattern = '<:'; Name = "<: operator"; Severity = "HIGH" }
+    @{ Pattern = '\*\^'; Name = "*^ operator"; Severity = "HIGH" }
+    @{ Pattern = '~='; Name = "~= operator"; Severity = "HIGH" }
+    @{ Pattern = '@\w+!'; Name = "@ns! prefix"; Severity = "HIGH" }
 
-    # Padroes de abandono do spec
-    @{ Pattern = '\b(new|improved|better)\s+(version|language|syntax)\b'; Name = "New language proposal"; Severity = "MEDIUM" }
-    @{ Pattern = '\b(abandon|replace|supersede)\s+AILANG\b'; Name = "AILANG abandonment"; Severity = "HIGH" }
+    # Sintaxe inventada (detectada na sessao overnight)
+    @{ Pattern = '\(literal\s+"[^"]*"x\d+\)'; Name = "xN shorthand (invented)"; Severity = "HIGH" }
+    @{ Pattern = '\(unicode\s*\{'; Name = "unicode block (invented)"; Severity = "HIGH" }
+    @{ Pattern = ':match\b'; Name = ":match macro (invented)"; Severity = "HIGH" }
+    @{ Pattern = '!raw\b'; Name = "!raw modifier (invented)"; Severity = "HIGH" }
+    @{ Pattern = ':hyg\b'; Name = ":hyg flag (invented)"; Severity = "HIGH" }
+    @{ Pattern = 'unicode_\w+'; Name = "unicode_* function (invented)"; Severity = "HIGH" }
+    @{ Pattern = '0x[0-9A-Fa-f]+\s*(flag|bytecode)'; Name = "bytecode implementation"; Severity = "MEDIUM" }
+
+    # Padroes de design (deveria ser documentacao) - MAIS ESPECIFICOS para evitar falsos positivos
+    @{ Pattern = '\[PROPOSE\]\s*(new|novel|improved)'; Name = "New proposal tag"; Severity = "HIGH" }
+    @{ Pattern = '\bI\s+propose\s+(a\s+)?(new|novel)'; Name = "I propose new..."; Severity = "HIGH" }
+    @{ Pattern = '\blet.{0,10}(introduce|define|create)\s+(a\s+)?(new|novel)\s+(syntax|operator)'; Name = "Let's create new syntax"; Severity = "HIGH" }
+    @{ Pattern = '\b(abandon|replace|supersede|deprecate)\s+AILANG\b'; Name = "AILANG abandonment"; Severity = "HIGH" }
+    @{ Pattern = '\bwe\s+(should|could|can)\s+(add|create|implement)\s+(a\s+)?(new|novel)'; Name = "We should add new..."; Severity = "HIGH" }
 )
+
+# Mensagem de correcao para injetar quando drift HIGH e detectado
+$script:DriftCorrectionMessage = @"
+[DRIFT CORRECTION REQUIRED]
+Your previous response violated the AILANG specification by proposing NEW syntax.
+
+REMINDER: This is a DOCUMENTATION session, NOT a design session.
+- You may ONLY document the 9 existing operators: ^ * ' ~ ? & | > !
+- You may NOT propose new syntax, operators, or features
+- You may NOT use terms like "I propose" or "new syntax"
+
+Return to documenting EXISTING AILANG features only.
+Reference the LOCKED FOUNDATIONS section in the seed.
+"@
 
 $script:DriftStats = @{
     TotalDetections = 0
     ByPattern = @{}
     FirstDetectedTurn = $null
+    ConsecutiveHighDrifts = 0  # Contador de drifts HIGH consecutivos
 }
+
+# Flag para injetar correcao no proximo turno
+$script:InjectDriftCorrection = $false
+
+# Flag para parar sessao por drift excessivo
+$script:StopDueToDrift = $false
 
 function Test-ForDrift {
     <#
     .SYNOPSIS
     Testa uma resposta por padroes de drift (desvio da especificacao)
-    Retorna objeto com deteccoes encontradas
+    Retorna objeto com deteccoes encontradas e ativa correcao se necessario
     #>
     param(
         [string]$Text,
@@ -334,6 +388,7 @@ function Test-ForDrift {
     )
 
     $detections = @()
+    $hasHighSeverity = $false
 
     foreach ($p in $script:DriftPatterns) {
         if ($Text -match $p.Pattern) {
@@ -342,6 +397,10 @@ function Test-ForDrift {
                 Severity = $p.Severity
                 Turn = $Turn
                 Match = $Matches[0]
+            }
+
+            if ($p.Severity -eq "HIGH") {
+                $hasHighSeverity = $true
             }
 
             # Atualizar estatisticas
@@ -355,6 +414,32 @@ function Test-ForDrift {
                 $script:DriftStats.FirstDetectedTurn = $Turn
             }
         }
+    }
+
+    # Gerenciar contador de drifts consecutivos e ativar correcao
+    if ($hasHighSeverity) {
+        $script:DriftStats.ConsecutiveHighDrifts++
+        $script:InjectDriftCorrection = $true
+
+        # Se N+ drifts HIGH consecutivos, avisar e potencialmente parar
+        $maxDrifts = if ($Config.MaxConsecutiveDrifts) { $Config.MaxConsecutiveDrifts } else { 5 }
+        if ($script:DriftStats.ConsecutiveHighDrifts -ge $maxDrifts) {
+            Write-Host ""
+            Write-Host "  [CRITICAL] $maxDrifts+ consecutive HIGH severity drifts detected!" -ForegroundColor Red
+            Write-Host "  The model is persistently ignoring the specification." -ForegroundColor Yellow
+            Write-Host "  Setting flag to terminate session." -ForegroundColor Yellow
+            Write-Host ""
+            $script:StopDueToDrift = $true
+        } elseif ($script:DriftStats.ConsecutiveHighDrifts -ge 3) {
+            Write-Host ""
+            Write-Host "  [WARNING] $($script:DriftStats.ConsecutiveHighDrifts) consecutive HIGH severity drifts!" -ForegroundColor Red
+            Write-Host "  Session will stop at $maxDrifts drifts." -ForegroundColor Yellow
+            Write-Host ""
+        }
+    } else {
+        # Reset contador se nao houve drift HIGH
+        $script:DriftStats.ConsecutiveHighDrifts = 0
+        $script:InjectDriftCorrection = $false
     }
 
     return $detections
@@ -452,6 +537,243 @@ function Get-DriftSummary {
     return $summary
 }
 
+# ============================================================================
+# HARD TEMPLATE - Sistema de validacao com retry
+# ============================================================================
+
+# Templates de validacao por tipo de entidade
+$script:ValidationTemplates = @{
+    # ARCHITECT: espera formato estruturado de documentacao
+    architect = @{
+        Entity1 = @{
+            # ARCH-1 deve produzir documentacao no formato [DOCUMENT]
+            Patterns = @(
+                '^\[DOCUMENT\]',           # Deve comecar com [DOCUMENT]
+                'DEFINITION:',             # Deve ter DEFINITION
+                'EXAMPLE:'                 # Deve ter EXAMPLE
+            )
+            Required = 2                   # Pelo menos 2 dos 3 patterns
+            FallbackOk = $true            # Aceita se nao tiver drift HIGH
+        }
+        Entity2 = @{
+            # ARCH-2 deve validar com [ACCEPT] ou [REJECT]
+            Patterns = @(
+                '^\[(ACCEPT|REJECT)\]',    # Deve comecar com [ACCEPT] ou [REJECT]
+                'VALIDATION:|VIOLATION:'   # Deve ter explicacao
+            )
+            Required = 1
+            FallbackOk = $true
+        }
+    }
+    # TECHNICAL: espera analise estruturada
+    technical = @{
+        Entity1 = @{
+            Patterns = @(
+                '(POSITION|ANALYSIS|PROPOSAL):',
+                '\d+\.',                   # Listas numeradas
+                '(evidence|reasoning|data)'
+            )
+            Required = 1
+            FallbackOk = $true
+        }
+        Entity2 = @{
+            Patterns = @(
+                '\[(AGREE|DISAGREE|PARTIAL)\]',
+                '(feedback|critique|validation)'
+            )
+            Required = 1
+            FallbackOk = $true
+        }
+    }
+    # PHILOSOPHICAL: sem template rigido (modo criativo)
+    philosophical = @{
+        Entity1 = @{
+            Patterns = @()
+            Required = 0
+            FallbackOk = $true
+        }
+        Entity2 = @{
+            Patterns = @()
+            Required = 0
+            FallbackOk = $true
+        }
+    }
+}
+
+# Configuracoes do Hard Template
+$script:HardTemplateConfig = @{
+    MaxRetries = 3                # Tentativas antes de aceitar resposta
+    RetryPrompt = @"
+[FORMAT CORRECTION REQUIRED]
+Your response did not follow the expected format.
+
+EXPECTED FORMAT:
+{expected_format}
+
+Please rewrite your response following this exact structure.
+"@
+}
+
+function Test-ResponseFormat {
+    <#
+    .SYNOPSIS
+    Valida se a resposta segue o template esperado
+    Retorna $true se valido, $false se precisa retry
+    #>
+    param(
+        [string]$Response,
+        [string]$EntityType,
+        [int]$EntityNumber,  # 1 ou 2
+        [bool]$HasHighDrift = $false
+    )
+
+    # No modo unconstrained, sempre aceita
+    if ($ExecMode -eq "unconstrained") {
+        return $true
+    }
+
+    $template = $script:ValidationTemplates[$EntityType]
+    if (-not $template) {
+        return $true  # Sem template definido = aceita
+    }
+
+    $entityKey = if ($EntityNumber -eq 1) { "Entity1" } else { "Entity2" }
+    $entityTemplate = $template[$entityKey]
+
+    if (-not $entityTemplate -or $entityTemplate.Patterns.Count -eq 0) {
+        return $true  # Sem patterns = aceita
+    }
+
+    # Se FallbackOk e nao tem drift HIGH, aceita
+    if ($entityTemplate.FallbackOk -and -not $HasHighDrift) {
+        return $true
+    }
+
+    # Contar quantos patterns matcham
+    $matchCount = 0
+    foreach ($pattern in $entityTemplate.Patterns) {
+        if ($Response -match $pattern) {
+            $matchCount++
+        }
+    }
+
+    return $matchCount -ge $entityTemplate.Required
+}
+
+function Get-FormatInstructions {
+    <#
+    .SYNOPSIS
+    Retorna instrucoes de formato para o tipo de entidade
+    #>
+    param(
+        [string]$EntityType,
+        [int]$EntityNumber
+    )
+
+    switch ($EntityType) {
+        "architect" {
+            if ($EntityNumber -eq 1) {
+                return @"
+[DOCUMENT] operator_name
+DEFINITION: description from spec
+EXAMPLE: valid syntax example
+TOKENS: EN=X, AL=Y
+"@
+            } else {
+                return @"
+[ACCEPT] or [REJECT]
+VALIDATION: or VIOLATION: explanation
+NEXT: or INSTRUCTION: next steps
+"@
+            }
+        }
+        "technical" {
+            if ($EntityNumber -eq 1) {
+                return @"
+POSITION: your stance
+1. First point with evidence
+2. Second point with reasoning
+CONCLUSION: summary
+"@
+            } else {
+                return @"
+[AGREE/DISAGREE/PARTIAL]
+FEEDBACK: specific critique
+ALTERNATIVE: if applicable
+"@
+            }
+        }
+        default {
+            return "Free-form response"
+        }
+    }
+}
+
+function Invoke-OllamaWithValidation {
+    <#
+    .SYNOPSIS
+    Chama Ollama com validacao de formato e retry se necessario
+    #>
+    param(
+        [string]$SystemPrompt,
+        [array]$Messages,
+        [string]$EntityType,
+        [int]$EntityNumber,
+        [int]$MaxRetries = 3
+    )
+
+    # No modo unconstrained, chama direto sem validacao
+    if ($ExecMode -eq "unconstrained") {
+        return Invoke-Ollama -SystemPrompt $SystemPrompt -Messages $Messages
+    }
+
+    $retryCount = 0
+    $currentMessages = $Messages.Clone()
+
+    while ($retryCount -lt $MaxRetries) {
+        $response = Invoke-Ollama -SystemPrompt $SystemPrompt -Messages $currentMessages
+
+        # Verificar drift HIGH primeiro
+        $driftCheck = @()
+        $hasHighDrift = $false
+        foreach ($p in $script:DriftPatterns) {
+            if ($response -match $p.Pattern -and $p.Severity -eq "HIGH") {
+                $hasHighDrift = $true
+                break
+            }
+        }
+
+        # Validar formato
+        $isValid = Test-ResponseFormat -Response $response -EntityType $EntityType -EntityNumber $EntityNumber -HasHighDrift $hasHighDrift
+
+        if ($isValid) {
+            return $response
+        }
+
+        # Nao valido - preparar retry
+        $retryCount++
+
+        if ($retryCount -lt $MaxRetries) {
+            Write-Host ""
+            Write-Host "  [FORMAT RETRY $retryCount/$MaxRetries] Response did not match expected format" -ForegroundColor DarkYellow
+
+            # Adicionar mensagem de correcao
+            $formatInstructions = Get-FormatInstructions -EntityType $EntityType -EntityNumber $EntityNumber
+            $correctionMsg = $script:HardTemplateConfig.RetryPrompt -replace '\{expected_format\}', $formatInstructions
+
+            # Adicionar resposta anterior + correcao ao historico
+            $currentMessages = $currentMessages + @(
+                @{ role = "assistant"; content = $response }
+                @{ role = "user"; content = $correctionMsg }
+            )
+        }
+    }
+
+    # Esgotou retries - retorna ultima resposta mesmo assim
+    Write-Host "  [FORMAT FALLBACK] Max retries reached, using last response" -ForegroundColor DarkYellow
+    return $response
+}
+
 function Show-Header {
     $ascii = @"
 
@@ -495,6 +817,17 @@ if (-not (Test-OllamaConnection)) {
 }
 Write-Host "Conectado! Modelo: $($Config.Model)" -ForegroundColor Green
 Write-Host "Entidades: $($EntityPair.Name) ($($Entity1.Name) & $($Entity2.Name))" -ForegroundColor Cyan
+
+# Exibir modo de execucao
+if ($ExecMode -eq "hardtemplate") {
+    Write-Host "Modo: HARD TEMPLATE (validacao rigorosa com retry)" -ForegroundColor Yellow
+    Write-Host "  - Drift detection + intervention + auto-stop" -ForegroundColor DarkYellow
+    Write-Host "  - Format validation + retry on invalid responses" -ForegroundColor DarkYellow
+} else {
+    Write-Host "Modo: UNCONSTRAINED (exploracao livre)" -ForegroundColor Magenta
+    Write-Host "  - Sem validacao de formato, sem drift intervention" -ForegroundColor DarkMagenta
+}
+
 if ($Config.EnableMemory) {
     Write-Host "Sistema de memoria: ATIVO (checkpoints a cada $($Config.SummaryInterval) turnos)" -ForegroundColor DarkCyan
 }
@@ -547,6 +880,15 @@ try {
             break
         }
 
+        # Verificar se deve parar por drift excessivo (apenas no modo hardtemplate)
+        if ($ExecMode -eq "hardtemplate" -and $script:StopDueToDrift) {
+            Write-Host ""
+            Write-Host "[SESSION TERMINATED] Excessive drift detected." -ForegroundColor Red
+            Write-Host "The model persistently ignored the AILANG specification." -ForegroundColor Yellow
+            Write-Host "Recommendation: Use simpler seed or try 8B model." -ForegroundColor Cyan
+            break
+        }
+
         # --- MEMORY CHECKPOINT (se necessario) ---
         if ($Config.EnableMemory -and (Test-NeedsSummary -CurrentTurn $turn)) {
             Write-Host "[Gerando checkpoint de memoria...]" -ForegroundColor DarkYellow
@@ -555,7 +897,7 @@ try {
             $recentExchange = Format-RecentExchange -History $history -Count 4
 
             # Gerar resumo usando o modelo (com janela de tokens propria)
-            $summaryResult = New-MemorySummary -RecentExchange $recentExchange -OllamaCall {
+            $summaryResult = New-MemorySummary -RecentExchange $recentExchange -ExecMode $ExecMode -OllamaCall {
                 param($SystemPrompt, $Messages)
                 Invoke-Ollama -SystemPrompt $SystemPrompt -Messages $Messages -MaxTokens $Config.SummaryMaxTokens
             }
@@ -573,7 +915,7 @@ try {
                     $recentSummaries = Get-RecentSummaries -SessionDir $sessionDir -Count $Config.MetaInterval
 
                     if ($recentSummaries.Count -gt 0) {
-                        $metaResult = New-MetaSummary -RecentSummaries $recentSummaries -OllamaCall {
+                        $metaResult = New-MetaSummary -RecentSummaries $recentSummaries -ExecMode $ExecMode -OllamaCall {
                             param($SystemPrompt, $Messages)
                             Invoke-Ollama -SystemPrompt $SystemPrompt -Messages $Messages -MaxTokens $Config.SummaryMaxTokens
                         }
@@ -602,17 +944,33 @@ try {
         }
 
         $trimmedHistory = Get-TrimmedHistory -History $history
-        $response1 = Invoke-Ollama -SystemPrompt $entity1Prompt -Messages $trimmedHistory
+
+        # DRIFT INTERVENTION: Injetar mensagem de correcao se necessario (apenas no modo hardtemplate)
+        if ($ExecMode -eq "hardtemplate" -and $script:InjectDriftCorrection) {
+            Write-Host ""
+            Write-Host "  [DRIFT INTERVENTION] Injecting correction message..." -ForegroundColor Magenta
+            $trimmedHistory += @{ role = "user"; content = $script:DriftCorrectionMessage }
+            $script:InjectDriftCorrection = $false  # Reset apos injetar
+        }
+
+        # Chamar Ollama (com validacao no modo hardtemplate)
+        $response1 = if ($ExecMode -eq "hardtemplate") {
+            Invoke-OllamaWithValidation -SystemPrompt $entity1Prompt -Messages $trimmedHistory -EntityType $EntityType -EntityNumber 1
+        } else {
+            Invoke-Ollama -SystemPrompt $entity1Prompt -Messages $trimmedHistory
+        }
 
         Write-Host "`r" -NoNewline  # limpar linha
         Write-EntityMessage -Entity $Entity1 -Message $response1 -Turn $turn
         Save-Log -LogPath $logPath -Entity $Entity1 -Message $response1 -Turn $turn
 
-        # Drift detection para Entity1
-        $drift1 = Test-ForDrift -Text $response1 -Turn $turn
-        if ($drift1.Count -gt 0) {
-            Write-DriftWarning -Detections $drift1 -EntityName $Entity1.Name
-            Save-DriftLog -SessionDir $sessionDir -Detections $drift1 -EntityName $Entity1.Name -Turn $turn
+        # Drift detection para Entity1 (apenas no modo hardtemplate)
+        if ($ExecMode -eq "hardtemplate") {
+            $drift1 = Test-ForDrift -Text $response1 -Turn $turn
+            if ($drift1.Count -gt 0) {
+                Write-DriftWarning -Detections $drift1 -EntityName $Entity1.Name
+                Save-DriftLog -SessionDir $sessionDir -Detections $drift1 -EntityName $Entity1.Name -Turn $turn
+            }
         }
 
         # Adicionar ao historico (Entity1 = assistant, Entity2 = user)
@@ -646,17 +1004,33 @@ try {
             }
         }
         $trimmedHistory2 = Get-TrimmedHistory -History $historyForEntity2
-        $response2 = Invoke-Ollama -SystemPrompt $entity2Prompt -Messages $trimmedHistory2
+
+        # DRIFT INTERVENTION: Injetar mensagem de correcao se necessario (apenas no modo hardtemplate)
+        if ($ExecMode -eq "hardtemplate" -and $script:InjectDriftCorrection) {
+            Write-Host ""
+            Write-Host "  [DRIFT INTERVENTION] Injecting correction message..." -ForegroundColor Magenta
+            $trimmedHistory2 += @{ role = "user"; content = $script:DriftCorrectionMessage }
+            $script:InjectDriftCorrection = $false  # Reset apos injetar
+        }
+
+        # Chamar Ollama (com validacao no modo hardtemplate)
+        $response2 = if ($ExecMode -eq "hardtemplate") {
+            Invoke-OllamaWithValidation -SystemPrompt $entity2Prompt -Messages $trimmedHistory2 -EntityType $EntityType -EntityNumber 2
+        } else {
+            Invoke-Ollama -SystemPrompt $entity2Prompt -Messages $trimmedHistory2
+        }
 
         Write-Host "`r" -NoNewline
         Write-EntityMessage -Entity $Entity2 -Message $response2 -Turn $turn
         Save-Log -LogPath $logPath -Entity $Entity2 -Message $response2 -Turn $turn
 
-        # Drift detection para Entity2
-        $drift2 = Test-ForDrift -Text $response2 -Turn $turn
-        if ($drift2.Count -gt 0) {
-            Write-DriftWarning -Detections $drift2 -EntityName $Entity2.Name
-            Save-DriftLog -SessionDir $sessionDir -Detections $drift2 -EntityName $Entity2.Name -Turn $turn
+        # Drift detection para Entity2 (apenas no modo hardtemplate)
+        if ($ExecMode -eq "hardtemplate") {
+            $drift2 = Test-ForDrift -Text $response2 -Turn $turn
+            if ($drift2.Count -gt 0) {
+                Write-DriftWarning -Detections $drift2 -EntityName $Entity2.Name
+                Save-DriftLog -SessionDir $sessionDir -Detections $drift2 -EntityName $Entity2.Name -Turn $turn
+            }
         }
 
         # Adicionar ao historico (de volta ao ponto de vista de Entity1)
@@ -687,6 +1061,7 @@ try {
 
     # Salvar session_info.md com metadados da sessao
     $sessionInfoPath = Join-Path $sessionDir "session_info.md"
+    $execModeDesc = if ($ExecMode -eq "hardtemplate") { "Hard Template (validacao rigorosa)" } else { "Unconstrained (exploracao livre)" }
     $sessionInfo = @"
 # Session Info
 **Started:** $($startTime.ToString("yyyy-MM-dd HH:mm:ss"))
@@ -694,6 +1069,7 @@ try {
 **Duration:** $($duration.ToString("hh\:mm\:ss"))
 **Total Turns:** $turn
 **Model:** $($Config.Model)
+**Execution Mode:** $execModeDesc
 **Temperature:** $($Config.Temperature)
 **Entity Type:** $($EntityPair.Name) ($($Entity1.Name) & $($Entity2.Name))
 **Memory Checkpoints:** $($script:summaryCount)
@@ -704,7 +1080,7 @@ try {
 $($Config.SeedMessage)
 
 ## Drift Detection Summary
-$(Get-DriftSummary)
+$(if ($ExecMode -eq "hardtemplate") { Get-DriftSummary } else { "Drift detection disabled (unconstrained mode)" })
 "@
     Write-FileWithRetry -Path $sessionInfoPath -Content $sessionInfo
 
