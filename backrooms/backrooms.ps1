@@ -5,7 +5,7 @@
 # ============================================================================
 
 param(
-    [ValidateSet("philosophical", "technical", "architect")]
+    [ValidateSet("philosophical", "technical", "architect", "speaker", "storyteller")]
     [string]$EntityType = "philosophical",
     [ValidateSet("hardtemplate", "unconstrained")]
     [string]$ExecMode = "hardtemplate",

@@ -1,0 +1,183 @@
+# AILANG v5.0 - OFFICIAL SPECIFICATION
+# =====================================
+# This is the CANONICAL reference for AILANG syntax.
+# DO NOT MODIFY unless versioning to v5.1+
+
+## CHANGE LOG v4.0 → v5.0
+# Added 3 PERFORMATIVE PREFIXES inspired by KQML/FIPA-ACL
+# Solves the "command problem" - AIs were inventing !SET, !RESOLVE, etc.
+# Keeps total symbol count minimal: 9 operators + 3 prefixes = 12 symbols
+
+## THE 3 PERFORMATIVES (NEW in v5.0)
+
+| Prefix | Name    | Meaning           | Example                    |
+|--------|---------|-------------------|----------------------------|
+| `?:`   | query   | ask/request info  | `?: user' status`          |
+| `!:`   | command | do/execute/change | `!: ~process & ~validate`  |
+| `=:`   | state   | inform/declare    | `=: system~ready`          |
+
+### Performative Rules:
+- ALWAYS start a statement (cannot appear mid-expression)
+- Exactly ONE performative per statement (or none for neutral)
+- Space required after colon: `?: ` not `?:`
+
+### Why Performatives?
+Inspired by KQML (Knowledge Query and Manipulation Language):
+- `ask-one`, `ask-all` → simplified to `?:`
+- `tell`, `inform` → simplified to `=:`
+- `request`, `achieve` → simplified to `!:`
+
+## THE 9 OPERATORS (UNCHANGED from v4.0)
+
+| Symbol | Name        | Type         | Example     |
+|--------|-------------|--------------|-------------|
+| `^`    | emphasis    | tight suffix | `query^`    |
+| `*`    | plural      | tight suffix | `item*`     |
+| `'`    | genitive    | tight suffix | `user'`     |
+| `~`    | intransitive| tight prefix | `~run`      |
+| `?`    | optional    | loose suffix | `flag?`     |
+| `&`    | AND         | binary       | `A & B`     |
+| `|`    | OR          | binary       | `A \| B`    |
+| `>`    | implies     | binary       | `A > B`     |
+| `!`    | namespace   | delimiter    | `API!key`   |
+
+## BNF GRAMMAR (UPDATED for v5.0)
+
+```bnf
+<statement>      ::= <performative>? <expr>
+<performative>   ::= '?:' | '!:' | '=:'
+<expr>           ::= <variable_expr> | <binary_expr> | <grouped_expr>
+<variable_expr>  ::= <namespace>? <base> <suffix>*
+<suffix>         ::= <tight_bind> | <loose_bind>
+<tight_bind>     ::= '^' | '*' | "'" | '~'
+<loose_bind>     ::= '?'
+<binary_op>      ::= '&' | '|' | '>'
+<namespace>      ::= <ns_key> '!'
+<literal>        ::= '||' <text> '||'
+<grouped_expr>   ::= '(' <expr> ')'
+```
+
+## PRECEDENCE (UNCHANGED)
+
+```
+tight_bind (^, *, ', ~)  >  binary_op (&, |, >)  >  loose_bind (?)
+```
+
+Performatives have highest precedence (parsed first, before expression).
+
+## TEST CORPUS (UPDATED for v5.0)
+
+```
+T1: "What is the user's status?" (query)
+    AILANG: ?: user' status
+
+T2: "Process and validate the data" (command)
+    AILANG: !: ~process & ~validate
+
+T3: "System is ready" (state/inform)
+    AILANG: =: system~ready
+
+T4: "Is auth required or optional?" (query)
+    AILANG: ?: auth | auth?
+
+T5: "Set API key to value" (command with namespace)
+    AILANG: !: API!key > value
+
+T6: "Multiple results found" (state, plural)
+    AILANG: =: result* & found^
+
+T7: "If error, should I retry?" (conditional query)
+    AILANG: ?: error > ~retry
+
+T8: Neutral statement (no performative)
+    AILANG: user' data*
+```
+
+## SEMANTIC GUIDE
+
+### Performatives (NEW)
+- `?:` (query): asking for information or confirmation
+  - `?: ready` = "Are you ready?"
+  - `?: user' file*` = "What are user's files?"
+
+- `!:` (command): requesting action or change
+  - `!: ~start` = "Start!"
+  - `!: config > default` = "Set config to default"
+
+- `=:` (state): declaring facts or status
+  - `=: complete^` = "It is complete (emphasized)"
+  - `=: error & ~retry` = "There's an error and retrying"
+
+### Tight Suffixes (unchanged)
+- `^` (emphasis): marks priority/importance - `urgent^` = "urgent (emphasized)"
+- `*` (plural): indicates multiple - `file*` = "files"
+- `'` (genitive): possession/association - `user' config` = "user's config"
+- `~` (intransitive): action without object - `~process` = "process (no target)"
+
+### Loose Suffix (unchanged)
+- `?` (optional): marks as not required - `timeout?` = "timeout if present"
+
+### Binary Operators (unchanged)
+- `&` (AND): both required - `auth & valid` = "authenticated AND valid"
+- `|` (OR): either acceptable - `cache | fetch` = "from cache OR fetch"
+- `>` (implies): conditional - `error > retry` = "if error then retry"
+
+### Namespace (unchanged)
+- `!` (delimiter): scopes to domain - `HTTP!status` = "status in HTTP namespace"
+
+## COMPOSITION EXAMPLES (v5.0)
+
+```
+# Query examples:
+?: knowledge' nature
+  = "What is knowledge's nature?"
+
+?: user' file* | empty
+  = "Are there user's files or is it empty?"
+
+# Command examples:
+!: ~collaborate & define > knowledge' boundary*
+  = "Let's collaborate AND define knowledge's boundaries"
+
+!: API!cache > ~clear
+  = "Clear the API cache"
+
+# State examples:
+=: understanding^ & insight > wisdom
+  = "Emphasized understanding AND insight leads to wisdom"
+
+=: system' status~ready
+  = "System's status is ready (intransitive)"
+
+# Neutral (no performative):
+user' query^ > result*
+  = "User's emphasized query implies multiple results"
+```
+
+## DIALOGUE EXAMPLE
+
+```
+SPEAKER-1: ?: ready & ~begin
+           "Are you ready and shall we begin?"
+
+SPEAKER-2: =: ready^ & ~listen
+           "I am ready (emphasized) and listening"
+
+SPEAKER-1: !: discuss > knowledge' nature
+           "Let's discuss knowledge's nature"
+
+SPEAKER-2: =: knowledge~data^ & insight > understanding
+           "Knowledge is emphasized data AND insight leading to understanding"
+
+SPEAKER-1: ?: agree | alternative?
+           "Do you agree or is there an alternative?"
+```
+
+## VERSION HISTORY
+
+- v5.0: Added 3 performatives (?:, !:, =:) - inspired by KQML/FIPA-ACL
+- v4.0: Stable base (9 operators, locked BNF)
+- No prior versions documented
+
+---
+END OF SPECIFICATION

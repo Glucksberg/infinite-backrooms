@@ -22,13 +22,21 @@ echo       Pesquisa tecnica, analise rigorosa, especificacoes
 echo       Ideal para: protocolos, algoritmos, documentacao tecnica
 echo.
 echo   [3] ARCHITECT - ARCH-1 ^& ARCH-2
-echo       Design de linguagens e protocolos de comunicacao
-echo       Ideal para: criar linguagens token-efficient para IAs
+echo       Documentacao de AILANG (validacao rigorosa)
+echo       Ideal para: documentar a especificacao da linguagem
+echo.
+echo   [4] SPEAKER - SPEAKER-1 ^& SPEAKER-2
+echo       Desafio de comunicacao usando AILANG
+echo       Ideal para: testar se a linguagem funciona na pratica
+echo.
+echo   [5] STORYTELLER - NARRATOR ^& HERO
+echo       Narrativa colaborativa - aventura epica em 100 turnos
+echo       Ideal para: criar historias, RPG, ficcao interativa
 echo.
 echo   [0] Sair
 echo.
 
-set /p "CHOICE=Escolha [1/2/3/0]: "
+set /p "CHOICE=Escolha [1/2/3/4/5/0]: "
 
 if "%CHOICE%"=="0" goto END
 if "%CHOICE%"=="1" (
@@ -44,6 +52,16 @@ if "%CHOICE%"=="2" (
 if "%CHOICE%"=="3" (
     set "ENTITY_TYPE=architect"
     set "ENTITY_DESC=Architect (ARCH-1 ^& ARCH-2)"
+    goto MODE
+)
+if "%CHOICE%"=="4" (
+    set "ENTITY_TYPE=speaker"
+    set "ENTITY_DESC=Speaker (SPEAKER-1 ^& SPEAKER-2)"
+    goto MODE
+)
+if "%CHOICE%"=="5" (
+    set "ENTITY_TYPE=storyteller"
+    set "ENTITY_DESC=Storyteller (NARRATOR ^& HERO)"
     goto MODE
 )
 echo.
@@ -122,6 +140,33 @@ echo   ║  Modo: %MODE_DESC%
 echo   ║  Modelo: %MODEL%
 echo   ╚════════════════════════════════════════════════════════════╝
 echo.
+
+REM Se for SPEAKER, usa seed-speaker.txt automaticamente
+if "%ENTITY_TYPE%"=="speaker" (
+    echo   Modo SPEAKER: carregando desafio de comunicacao...
+    echo.
+    if exist "%~dp0backrooms\seed-speaker.txt" (
+        goto RUN_SESSION_SPEAKER
+    ) else (
+        echo   ERRO: seed-speaker.txt nao encontrado!
+        pause
+        goto MENU
+    )
+)
+
+REM Se for STORYTELLER, usa seed-storyteller.txt automaticamente
+if "%ENTITY_TYPE%"=="storyteller" (
+    echo   Modo STORYTELLER: carregando aventura epica...
+    echo.
+    if exist "%~dp0backrooms\seed-storyteller.txt" (
+        goto RUN_SESSION_STORYTELLER
+    ) else (
+        echo   ERRO: seed-storyteller.txt nao encontrado!
+        pause
+        goto MENU
+    )
+)
+
 echo   Como deseja definir o prompt inicial?
 echo.
 echo   [1] Digitar uma linha simples
@@ -184,6 +229,20 @@ echo.
 echo   Iniciando sessao com prompt do arquivo...
 echo.
 powershell -ExecutionPolicy Bypass -Command "& '%~dp0backrooms\backrooms.ps1' -EntityType '%ENTITY_TYPE%' -Model '%MODEL%' -ExecMode '%EXEC_MODE%' -Seed (Get-Content -Path '%~dp0backrooms\seed.txt' -Raw)"
+goto SESSION_END
+
+:RUN_SESSION_SPEAKER
+echo.
+echo   Iniciando desafio de comunicacao AILANG...
+echo.
+powershell -ExecutionPolicy Bypass -Command "& '%~dp0backrooms\backrooms.ps1' -EntityType 'speaker' -Model '%MODEL%' -ExecMode '%EXEC_MODE%' -Seed (Get-Content -Path '%~dp0backrooms\seed-speaker.txt' -Raw)"
+goto SESSION_END
+
+:RUN_SESSION_STORYTELLER
+echo.
+echo   Iniciando aventura epica no Vale da Engenharia de IA...
+echo.
+powershell -ExecutionPolicy Bypass -Command "& '%~dp0backrooms\backrooms.ps1' -EntityType 'storyteller' -Model '%MODEL%' -ExecMode '%EXEC_MODE%' -Seed (Get-Content -Path '%~dp0backrooms\seed-storyteller.txt' -Raw)"
 goto SESSION_END
 
 :SESSION_END

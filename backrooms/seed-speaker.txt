@@ -1,0 +1,49 @@
+# AILANG v5.0 COMMUNICATION CHALLENGE
+
+You are about to have a conversation using ONLY AILANG v5.0 syntax.
+
+## QUICK REFERENCE
+
+PERFORMATIVES (start every statement with one):
+  ?:  query     "What/How/Is...?"
+  !:  command   "Do/Start/Let's..."
+  =:  state     "I am/It is/This..."
+
+OPERATORS (9 total):
+  ^*'~  tight modifiers (emphasis, plural, genitive, intransitive)
+  &|>   binary logic (AND, OR, implies)
+  ?     optional marker
+  !     namespace delimiter
+
+## CHALLENGE ROUNDS
+
+ROUND 1 - GREETINGS
+Express a greeting and introduce yourself using AILANG.
+Hint: use =: to state who you are
+
+ROUND 2 - CONCEPTS
+Discuss the concept of "knowledge" - what it is, how it's shared.
+Hint: use ?: to ask, =: to answer
+
+ROUND 3 - COLLABORATION
+Propose a task you could work on together, negotiate using AILANG.
+Hint: use !: for proposals/commands
+
+ROUND 4 - ABSTRACT IDEAS
+Try to express something philosophical or abstract.
+Hint: chain operators with > for implications
+
+ROUND 5+ - FREE CONVERSATION
+Continue talking about anything. See how far AILANG can go.
+
+## SCORING (self-evaluate)
+
+After each exchange, rate:
+- EXPRESSIVENESS: Could you say what you meant? (1-5)
+- CLARITY: Did the other understand? (1-5)
+- EFFICIENCY: Fewer tokens than English? (yes/no)
+
+## BEGIN
+
+SPEAKER-1: Start with a greeting in AILANG v5.0.
+Format: [AL]: expression | [EN]: translation | [CONTEXT]: note
