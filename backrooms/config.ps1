@@ -6,10 +6,10 @@ $script:BackroomsConfig = @{
     # Modelo
     Model = "ministral3-8b-local"
 
-    # Parametros de geracao
-    Temperature    = 0.85       # criativo mas coerente
-    TopP           = 0.92       # nucleus sampling
-    TopK           = 50         # limita vocabulario por step
+    # Parametros de geracao (ajustados para menos drift/alucinacao)
+    Temperature    = 0.6        # mais focado, menos criativo
+    TopP           = 0.85       # nucleus sampling mais restrito
+    TopK           = 45         # vocabulario mais limitado por step
     RepeatPenalty  = 1.15       # evita loops repetitivos
     MaxTokens      = 800        # tokens suficientes para completar pensamentos
 
