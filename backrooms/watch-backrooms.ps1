@@ -209,6 +209,27 @@ function Get-ModelTimeout {
     return "n/a"
 }
 
+function Get-ActiveModel {
+    <#
+    .SYNOPSIS
+    Detecta qual modelo esta realmente carregado no Ollama
+    #>
+    try {
+        $output = & ollama ps 2>$null
+        foreach ($line in $output) {
+            # Procura por ministral3-8b-local ou ministral3-14b-local
+            if ($line -match '(ministral3-\d+b-local)') {
+                return $matches[1]
+            }
+            # Fallback para outros modelos
+            if ($line -match '^(\S+-local)') {
+                return $matches[1]
+            }
+        }
+    } catch {}
+    return $null
+}
+
 function Format-ElapsedTime {
     param([datetime]$Time)
     $elapsed = (Get-Date) - $Time
@@ -264,10 +285,16 @@ try {
         $session = Get-SessionStats -Session $currentSession
         $uptime = (Get-Date) - $startTime
 
-        # Cache timeout (chamada lenta)
+        # Cache timeout e modelo ativo (chamadas lentas)
         if ($updateCount % 5 -eq 0) {
-            $script:CachedTimeout = Get-ModelTimeout -ModelName $Config.Model
+            $script:CachedActiveModel = Get-ActiveModel
+            if ($script:CachedActiveModel) {
+                $script:CachedTimeout = Get-ModelTimeout -ModelName $script:CachedActiveModel
+            } else {
+                $script:CachedTimeout = "n/a"
+            }
         }
+        $activeModel = if ($script:CachedActiveModel) { $script:CachedActiveModel } else { "none loaded" }
         $modelTimeout = if ($script:CachedTimeout) { $script:CachedTimeout } else { "n/a" }
 
         # Calcular velocidade (turnos por minuto)
@@ -360,7 +387,10 @@ try {
         # Ollama
         Write-Host "  OLLAMA" -ForegroundColor Blue
         if ($ollama.Running) {
-            Write-Host ("    Model:      {0}" -f $Config.Model) -ForegroundColor White
+            # Mostrar modelo ativo com indicador de tamanho
+            $modelColor = if ($activeModel -match '14b') { 'Cyan' } elseif ($activeModel -match '8b') { 'Green' } else { 'White' }
+            $modelSize = if ($activeModel -match '14b') { '(9GB)' } elseif ($activeModel -match '8b') { '(6GB)' } else { '' }
+            Write-Host ("    Model:      {0} {1}" -f $activeModel, $modelSize) -ForegroundColor $modelColor
             Write-Host ("    RAM:        {0} MB" -f $ollama.MemoryMB) -ForegroundColor Gray
             $timeoutColor = if ($modelTimeout -eq "n/a") { 'DarkGray' } elseif ($modelTimeout -match '^\d+ sec') { 'Red' } else { 'Green' }
             Write-Host ("    Unloads:    {0}" -f $modelTimeout) -ForegroundColor $timeoutColor
